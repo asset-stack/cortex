@@ -1422,3 +1422,14 @@ version that uses it. The `google` Edge Function (§9) gains the route `outreach
 - **What**: `MODULE_LABELS.projects` (`src/lib/boards.js`) and `BOARD_SCHEMAS.projects.title` (`src/data/boards.js`) say
   Projects, so the sidebar, breadcrumbs (`whereOf()`), the Department options and filters and Settings → Team do. The key
   (`projects`), Department values and access rows never changed, so no data moves. Sections §18–§28 say Operations.
+
+## 30. Settings → Export: everything as one spreadsheet (no migration)
+
+- **Owner's ask** (2026-11-30): "all data in the entire app", out of Cortex.
+- **App**: Settings → **Export** (admins, as all of Settings): **Export all data** downloads `cortex-export-<day>.xlsx`, a
+  Contents sheet (each sheet and its row count) then a sheet per synced table in `TABLES` order, as the database holds
+  the rows (`flatten()`; a table whose migration hasn't run is left out), then the data read on demand in full: Outreach's
+  sheet rows (every logged email), the Gmail cold threads and the Google Calendar meetings (each listed as not read when
+  its read fails). People's ids show as their names everywhere but People; a task's values are JSON. It exports what the
+  admin can see (RLS decides: someone else's My list lines are never in it). Rules in `src/lib/exportData.js`; the file is
+  written by `write-excel-file`, loaded only when exporting.
