@@ -1,4 +1,4 @@
-// Pipeline → Reports (docs/PHASE2.md §31): the numbers a sales review asks for, from the deals and their stage history
+// Pipeline → Reports (docs/PHASE2.md §32): the numbers a sales review asks for, from the deals and their stage history
 // (0020). Values stay in each deal's currency (never converted): every total is a list per currency (totalsList()).
 // Pure, with relative imports, so scripts/test-sync.mjs runs it in Node.
 import { DEAL_STAGES, LOST, dealProbability, dealStage } from '../data/boards.js';

@@ -1,4 +1,4 @@
-// Pipeline (docs/PHASE2.md §14, §31): the CRM. Opportunities (the deals by stage, or as a table), Accounts (the
+// Pipeline (docs/PHASE2.md §14, §32): the CRM. Opportunities (the deals by stage, or as a table), Accounts (the
 // organisations), Contacts (the people at them), each opening its profile, and Reports; Work in Progress (and any other Pipeline
 // board) under the deals. Pipeline view reads it all; Pipeline edit changes it; Make client also needs Clients edit.
 // Accounts and Contacts arrive with 0019: until it has run they're hidden and the deals work as before.

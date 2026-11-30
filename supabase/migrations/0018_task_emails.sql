@@ -1,4 +1,4 @@
--- Cortex 0018: task emails (docs/PHASE2.md §30). Run in the Supabase SQL editor after 0017. Safe to re-run, also
+-- Cortex 0018: task emails (docs/PHASE2.md §31). Run in the Supabase SQL editor after 0017. Safe to re-run, also
 -- statement by statement (the SQL editor may run it that way). The app opens and works without it (Settings → Business
 -- shows which file to run); the google function's task-mail route needs it.
 --

@@ -1,4 +1,4 @@
-// The CRM (docs/PHASE2.md §31, 0019): accounts (organisations), the people at them (state.crmContacts) and the deals on
+// The CRM (docs/PHASE2.md §32, 0019): accounts (organisations), the people at them (state.crmContacts) and the deals on
 // them. Accounts and contacts follow the Pipeline access level, as deals do. Pure, with relative imports, so
 // scripts/test-sync.mjs runs it in Node.
 import { LOST, STALE_DAYS, daysInStage, dealStage } from '../data/boards.js';

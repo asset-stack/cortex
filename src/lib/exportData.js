@@ -1,4 +1,4 @@
-// Settings → Export (docs/PHASE2.md §33): everything the signed-in admin can see, as one workbook. A sheet per synced table
+// Settings → Export (docs/PHASE2.md §30): everything the signed-in admin can see, as one workbook. A sheet per synced table
 // (flatten(): the rows as the database holds them), then the data read on demand (Outreach's sheet rows and Gmail threads,
 // Google Calendar meetings), and a Contents sheet first. People are shown by name. Pure, with relative imports, so
 // scripts/test-sync.mjs runs it in Node; writing the file (write-excel-file) is the screen's.

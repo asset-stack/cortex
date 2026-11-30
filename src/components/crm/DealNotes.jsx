@@ -1,4 +1,4 @@
-// Pipeline → Deal notes (docs/PHASE2.md §31): every open deal (or the lost ones) with its product type, owner, contacts,
+// Pipeline → Deal notes (docs/PHASE2.md §32): every open deal (or the lost ones) with its product type, owner, contacts,
 // latest note or meeting and next step, newest note first (or oldest, to find the quiet ones); search, product type
 // and owner filters. A deal opens its profile, where notes, meetings and contacts are added.
 import { useState } from 'react';

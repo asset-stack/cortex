@@ -1,4 +1,4 @@
--- Cortex 0019: the CRM: accounts, their contacts, and more on each deal (docs/PHASE2.md §31). Run in the Supabase SQL
+-- Cortex 0019: the CRM: accounts, their contacts, and more on each deal (docs/PHASE2.md §32). Run in the Supabase SQL
 -- editor after 0018 (0017 live), BEFORE the app version that uses it goes live (it writes the new
 -- deal columns; the app now live keeps working with it). Safe to re-run, also statement by statement (the SQL editor may
 -- run it that way): no statement relies on another having run in the same transaction or session.

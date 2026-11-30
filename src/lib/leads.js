@@ -1,4 +1,4 @@
-// Leads (docs/PHASE2.md §32, 0021): lists of prospects pulled from a CSV export (Apollo, LinkedIn, HubSpot …), the leads on
+// Leads (docs/PHASE2.md §33, 0021): lists of prospects pulled from a CSV export (Apollo, LinkedIn, HubSpot …), the leads on
 // them, and the suppress list. All on the Outreach access level. A lead is checked against the suppress list and the CRM
 // before it goes to the outreach agent; Convert to CRM makes it an account and a contact (Pipeline edit too). Pure, with
 // relative imports, so scripts/test-sync.mjs runs it in Node.

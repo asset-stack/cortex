@@ -1,4 +1,4 @@
--- Cortex 0020: every deal's stage history (docs/PHASE2.md §31). Run in the Supabase SQL editor after 0019. Safe to re-run,
+-- Cortex 0020: every deal's stage history (docs/PHASE2.md §32). Run in the Supabase SQL editor after 0019. Safe to re-run,
 -- also statement by statement (the SQL editor may run it that way). The app opens and works without it (the history and
 -- the reports that need it stay empty until it has run).
 --

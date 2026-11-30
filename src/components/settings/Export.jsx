@@ -1,4 +1,4 @@
-// Settings → Export (admins, docs/PHASE2.md §33): everything Cortex holds that you can see, as one .xlsx: a sheet per table
+// Settings → Export (admins, docs/PHASE2.md §30): everything Cortex holds that you can see, as one .xlsx: a sheet per table
 // (src/lib/exportData.js), plus Outreach's sheet rows and Gmail threads and the Google Calendar meetings, read in full.
 // write-excel-file loads only on demand, as pdf-lib does.
 import { useState } from 'react';

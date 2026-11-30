@@ -1,4 +1,4 @@
-// The CRM profile of a deal or client (docs/PHASE2.md §19), and since 0019 of an account or a contact (§31): its
+// The CRM profile of a deal or client (docs/PHASE2.md §19), and since 0019 of an account or a contact (§32): its
 // timeline (notes and meetings), links and next steps, and who may add to it. Entries are crm_entries (0012); a client's timeline also reads its older notes (client_notes) and the
 // entries of the deal it came from. Next steps are board tasks (items.values.deal / client, src/lib/work.js). Pure, with
 // relative imports, so scripts/test-sync.mjs runs it in Node; the access rules are 0012's, mirrored.

@@ -106,10 +106,10 @@ it, then publish:
 must return two rows (`clients`, `deals`).
 
 Then `0018_task_emails.sql` (a task's owner is emailed when a task is handed to them or an update
-is posted on it; section 15; `docs/PHASE2.md` §30), then `0019_crm_accounts.sql` (the CRM: accounts, contacts, and currencies, close dates and
-Lost on deals; `docs/PHASE2.md` §31), then `0020_deal_history.sql` (every deal's stage history, for its timeline and
-the Pipeline reports; `docs/PHASE2.md` §31), then `0021_leads.sql` (Leads: prospect lists and the suppress list;
-`docs/PHASE2.md` §32).
+is posted on it; section 15; `docs/PHASE2.md` §31), then `0019_crm_accounts.sql` (the CRM: accounts, contacts, and currencies, close dates and
+Lost on deals; `docs/PHASE2.md` §32), then `0020_deal_history.sql` (every deal's stage history, for its timeline and
+the Pipeline reports; `docs/PHASE2.md` §32), then `0021_leads.sql` (Leads: prospect lists and the suppress list;
+`docs/PHASE2.md` §33).
 
 
 Later schema changes arrive as new numbered files in `supabase/migrations/` (`0018_…`). Run each new file
@@ -682,7 +682,7 @@ section 12 done. Contract: `docs/PHASE2.md` §16.
 A task's **owner** gets an email when someone else **hands them the task** (or makes a new task for them) or **posts an
 update** on it, with a link straight to the task. Several at once go as one email. Nobody is emailed about what they
 did themselves. The emails come from one admin's Google account (the one connected in **Settings** → **Business**),
-named *Cortex*; replies go to that admin. Contract: `docs/PHASE2.md` §30.
+named *Cortex*; replies go to that admin. Contract: `docs/PHASE2.md` §31.
 
 This needs section 11 steps 1–3 done (the Google client, the Supabase secrets and the `google` function).
 

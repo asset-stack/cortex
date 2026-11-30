@@ -109,10 +109,10 @@ mailboxes:      [{ id, name, addresses /* [lower-case address] */, owner /* user
 outreachNotes:  [{ id, mailbox /* '' = all mailboxes */, pinned, body, author, createdAt }],         // newest first
 outreachSheet:  '<the sheet link>',                     // undefined in live mode without Outreach access
 outreachEmails: [{ id, mailbox, sender, sentOn, … }],   // demo only (emailFromRow() shape, §12)
-// 0012 (§19): a deal's or client's CRM profile. Newest first. 0019 (§31): or an account's or a contact's.
+// 0012 (§19): a deal's or client's CRM profile. Newest first. 0019 (§32): or an account's or a contact's.
 crmEntries:     [{ id, dealId, clientId, accountId, contactId, kind /* 'note'|'meeting'|'link' */, title, body, url, label,
                    happenedOn, attendees, user, createdAt }],
-// 0019 (§31): the CRM. Accounts in order, then the people at them.
+// 0019 (§32): the CRM. Accounts in order, then the people at them.
 accounts:       [{ id, name, kind /* 'prospect'|'customer'|'partner'|'supplier' */, lifecycle /* LIFECYCLES */,
                    lifecycleNote, revisitOn, sector, country, region, timezone, domain, website, size, guardrails, prepUrl,
                    referredBy /* '' | account id */, owner, clientId /* '' | the customer's client */, createdAt }],
@@ -121,9 +121,9 @@ crmContacts:    [{ id, accountId, name, title, email, phone, linkedin, timezone,
 //   deal: { ..., accountId, contactIds: [crm contact id], currency, closeOn, probability /* null = the stage's */,
 //           waitingOn /* ''|'us'|'them' */, lostReason, stageAt /* iso: when it reached its stage */,
 //           productType /* '' | PRODUCT_TYPES */ }
-// 0020 (§31): each deal's stage history, oldest first. Written only by the database (read only in the app).
+// 0020 (§32): each deal's stage history, oldest first. Written only by the database (read only in the app).
 dealHistory:    [{ id, dealId, from /* '' when added */, to /* a stage, or 'Won' */, at, by }],
-// 0021 (§32): Leads. Lists in order; leads in the order they were added; suppressions by kind, then value.
+// 0021 (§33): Leads. Lists in order; leads in the order they were added; suppressions by kind, then value.
 leadLists:      [{ id, name, source /* 'csv'|'apollo'|'manual' */, notes, createdBy, createdAt }],
 leads:          [{ id, listId, name, title, email, phone, linkedin, company, domain, sector, country, region, timezone, size,
                    status /* LEAD_STATUSES */, accountId, personId /* the CRM record it became or is */, owner, note, createdAt }],
@@ -1439,7 +1439,18 @@ version that uses it. The `google` Edge Function (§9) gains the route `outreach
   Projects, so the sidebar, breadcrumbs (`whereOf()`), the Department options and filters and Settings → Team do. The key
   (`projects`), Department values and access rows never changed, so no data moves. Sections §18–§28 say Operations.
 
-## 30. 0018: task emails — the owner hears when a task is handed to them or updated
+## 30. Settings → Export: everything as one spreadsheet (no migration)
+
+- **Owner's ask** (2026-11-30): "all data in the entire app", out of Cortex.
+- **App**: Settings → **Export** (admins, as all of Settings): **Export all data** downloads `cortex-export-<day>.xlsx`, a
+  Contents sheet (each sheet and its row count) then a sheet per synced table in `TABLES` order, as the database holds
+  the rows (`flatten()`; a table whose migration hasn't run is left out), then the data read on demand in full: Outreach's
+  sheet rows (every logged email), the Gmail cold threads and the Google Calendar meetings (each listed as not read when
+  its read fails). People's ids show as their names everywhere but People; a task's values are JSON. It exports what the
+  admin can see (RLS decides: someone else's My list lines are never in it). Rules in `src/lib/exportData.js`; the file is
+  written by `write-excel-file`, loaded only when exporting.
+
+## 31. 0018: task emails — the owner hears when a task is handed to them or updated
 
 - **Owner's ask**: a task's owner gets an email when they are assigned a task or an update is made on it.
 - **Decisions** (made in the build, the owner can change them): "an update" is a post in the task's **Updates** (not
@@ -1476,11 +1487,11 @@ version that uses it. The `google` Edge Function (§9) gains the route `outreach
 - **Later, not built**: a per-person switch to opt out, a daily digest instead of each change, emails for other edits
   (status, due date) or to Also on, sending with nobody's Cortex open (`pg_cron` + `pg_net` calling the function).
 
-## 31. 0019: the CRM — accounts, contacts, and more on each opportunity
+## 32. 0019: the CRM — accounts, contacts, and more on each opportunity
 
 - **Owner's ask**: turn the Pipeline into a full HubSpot-style CRM with accounts, contacts, opportunities and stages,
   designed for the business (a small team selling a high-value platform to councils, housing, utilities, rail, mining
-  and renewables in six countries, with an outreach agent doing cold email). Then a Leads page (later, §32).
+  and renewables in six countries, with an outreach agent doing cold email). Then a Leads page (later, §33).
 - **Owner's decisions** (the brainstorm's recommendations, accepted): HubSpot's core objects, not all of HubSpot.
   **Accounts** (one per organisation; kind Prospect, Customer, Partner or Supplier; sector, country, region, time zone,
   domain, website, size; **guardrails**, what not to say; a **prep pack** link; who **referred** it; an owner). A
@@ -1570,9 +1581,9 @@ version that uses it. The `google` Edge Function (§9) gains the route `outreach
   search, product and owner filters; a deal opens its profile. A deal's profile has **Add contact**: a new person at its
   account, put on the deal.
 
-## 32. 0021: Leads — prospect lists, the suppress list, contact history and Convert to CRM
+## 33. 0021: Leads — prospect lists, the suppress list, contact history and Convert to CRM
 
-- **Owner's ask** (with §31): a Leads page to pull lead lists and see each lead's contact history.
+- **Owner's ask** (with §32): a Leads page to pull lead lists and see each lead's contact history.
 - **Database** (`0021_leads.sql`): `lead_lists` (name, source CSV / Apollo / by hand, notes, who added it), `leads` (a
   prospect each: name, title, email, phone, LinkedIn, company and domain, sector, country, region, time zone, size; a
   status New → Sent to agent → Contacted → Replied / Meeting booked / Not interested / Bounced, or In CRM; the CRM
@@ -1610,14 +1621,3 @@ version that uses it. The `google` Edge Function (§9) gains the route `outreach
 - **Later, not built**: pulling lists from Apollo inside Cortex (needs an Apollo API key in the `google` function, or a
   new one), the agent reading Sent to agent leads straight from Cortex instead of a CSV, and statuses updated from the
   agent's sheet automatically.
-
-## 33. Settings → Export: everything as one spreadsheet (no migration)
-
-- **Owner's ask** (2026-11-30): "all data in the entire app", out of Cortex.
-- **App**: Settings → **Export** (admins, as all of Settings): **Export all data** downloads `cortex-export-<day>.xlsx`, a
-  Contents sheet (each sheet and its row count) then a sheet per synced table in `TABLES` order, as the database holds
-  the rows (`flatten()`; a table whose migration hasn't run is left out), then the data read on demand in full: Outreach's
-  sheet rows (every logged email), the Gmail cold threads and the Google Calendar meetings (each listed as not read when
-  its read fails). People's ids show as their names everywhere but People; a task's values are JSON. It exports what the
-  admin can see (RLS decides: someone else's My list lines are never in it). Rules in `src/lib/exportData.js`; the file is
-  written by `write-excel-file`, loaded only when exporting.

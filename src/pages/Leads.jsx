@@ -1,4 +1,4 @@
-// Leads (docs/PHASE2.md §32, 0021): prospect lists imported from a CSV export (Apollo, LinkedIn, HubSpot …), checked
+// Leads (docs/PHASE2.md §33, 0021): prospect lists imported from a CSV export (Apollo, LinkedIn, HubSpot …), checked
 // against the suppress list and the CRM, with each lead's contact history; Export for agent hands the ready ones to the
 // outreach agent, Convert to CRM makes one an account and contact. The suppress list, and a scoreboard of how each sector
 // and country answers. Outreach view reads it all; Outreach edit changes it; Convert to CRM also needs Pipeline edit.
