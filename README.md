@@ -118,3 +118,5 @@ Pages are in `public/_headers`.
 ## Design
 
 Smoked "liquid glass" panels over the chrome-glass backdrop (`public/media/bg-liquid.webp`), using Inter Tight and AssetStack indigo `#2337EE` from the marketing site. Design tokens (`.glass`, `.glass-rim`, `.glass-solid`, `.chip`, `.pill`, `.btn-primary`) are in `src/styles/index.css`.
+
+**Export**: Settings → Export downloads everything Cortex holds that you can see as one spreadsheet (a sheet per table, plus Outreach emails, Gmail threads and Google meetings).

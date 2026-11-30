@@ -1610,3 +1610,14 @@ version that uses it. The `google` Edge Function (§9) gains the route `outreach
 - **Later, not built**: pulling lists from Apollo inside Cortex (needs an Apollo API key in the `google` function, or a
   new one), the agent reading Sent to agent leads straight from Cortex instead of a CSV, and statuses updated from the
   agent's sheet automatically.
+
+## 33. Settings → Export: everything as one spreadsheet (no migration)
+
+- **Owner's ask** (2026-11-30): "all data in the entire app", out of Cortex.
+- **App**: Settings → **Export** (admins, as all of Settings): **Export all data** downloads `cortex-export-<day>.xlsx`, a
+  Contents sheet (each sheet and its row count) then a sheet per synced table in `TABLES` order, as the database holds
+  the rows (`flatten()`; a table whose migration hasn't run is left out), then the data read on demand in full: Outreach's
+  sheet rows (every logged email), the Gmail cold threads and the Google Calendar meetings (each listed as not read when
+  its read fails). People's ids show as their names everywhere but People; a task's values are JSON. It exports what the
+  admin can see (RLS decides: someone else's My list lines are never in it). Rules in `src/lib/exportData.js`; the file is
+  written by `write-excel-file`, loaded only when exporting.

@@ -4889,5 +4889,30 @@ await check('deals: a product type is one of PRODUCT_TYPES or blank (cleanDealPa
   assert.equal(latestNote(state, 'nope'), null);
 });
 
+await check('export: a sheet per synced table (none missing, except tables the database lacks) plus the extra data, Excel-safe unique names, people by name, a Contents sheet that counts them', async () => {
+  const { exportSheets, sheetName, cellValue } = await import('../src/lib/exportData.js');
+  const st = createSeed();
+  const sheets = exportSheets(st, { missing: ['lead_lists'], extra: [{ title: 'Outreach emails', rows: [{ id: 'e1', contactEmail: 'a@example.com', mailbox: '' }] }] });
+  assert.equal(sheets[0].name, 'Contents');
+  const tables = sheets.map((x) => x.table).filter(Boolean);
+  assert.deepEqual(tables, TABLES.map((t) => t.name).filter((n) => n !== 'lead_lists'), 'every synced table, in order');
+  const names = sheets.map((x) => x.name);
+  assert.equal(new Set(names.map((n) => n.toLowerCase())).size, names.length, 'unique');
+  assert.ok(names.every((n) => n.length <= 31 && !/[:\\/?*[\]]/.test(n)), 'Excel-safe');
+  assert.equal(sheets[0].rows.length, sheets.length - 1);
+  assert.deepEqual(sheets[0].rows.find((r) => r[0] === 'Outreach emails'), ['Outreach emails', 1, '']);
+  const deals = sheets.find((x) => x.table === 'deals');
+  assert.equal(deals.rows.length, st.deals.length);
+  const owner = deals.columns.indexOf('owner_id');
+  assert.ok(deals.rows.some((r) => r[owner] === 'Josh'), 'an owner shown by name');
+  const tasks = sheets.find((x) => x.table === 'items');
+  assert.ok(tasks.rows.length > 0 && tasks.columns.includes('values'));
+  assert.equal(sheetName('A very long sheet name that goes past thirty-one', new Set()).length, 31);
+  const taken = new Set(); sheetName('Tasks', taken);
+  assert.equal(sheetName('Tasks', taken), 'Tasks 2');
+  assert.deepEqual([cellValue(null), cellValue(3), cellValue(true), cellValue(['u1', 'x'], new Map([['u1', 'Dale']])), cellValue({ people: ['u1'] }, new Map([['u1', 'Dale']]))],
+    ['', 3, true, 'Dale, x', '{"people":["Dale"]}']);
+});
+
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed');
 process.exit(failures ? 1 : 0);

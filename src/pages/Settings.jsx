@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Briefcase, Clock, FileUp, Mail, Repeat, Users } from 'lucide-react';
+import { Briefcase, Clock, Download, FileUp, Mail, Repeat, Users } from 'lucide-react';
 import { PageHeader, Segmented } from '@/components/ui';
 import { useAccess } from '@/lib/access';
 import { hashParam } from '@/lib/router';
@@ -9,8 +9,9 @@ import Timesheets from '@/components/settings/Timesheets';
 import Business from '@/components/settings/Business';
 import OutreachSettings from '@/components/settings/Outreach';
 import Import from '@/components/settings/Import';
+import Export from '@/components/settings/Export';
 
-// Icons only below sm, so all six fit a phone.
+// Icons only below sm, so all seven fit a phone.
 const SECTIONS = [
   { id: 'team', label: 'Team', icon: Users, Component: Team },
   { id: 'routines', label: 'Routines', icon: Repeat, Component: Routines },
@@ -18,6 +19,7 @@ const SECTIONS = [
   { id: 'business', label: 'Business', icon: Briefcase, Component: Business },
   { id: 'outreach', label: 'Outreach', icon: Mail, Component: OutreachSettings },
   { id: 'import', label: 'Import', icon: FileUp, Component: Import },
+  { id: 'export', label: 'Export', icon: Download, Component: Export },
 ];
 
 // Admins only. Inside, roles, active flags and module access are the SuperAdmin's (Team is read-only for admins).
