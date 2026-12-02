@@ -1848,7 +1848,7 @@ await check('owners: Projects, Marketing, Outreach and Clients boards have one O
   assert.equal(cols('projects'), 'people:owner also:also status:status priority:label due:date department:department deal:deal');
   assert.equal(cols('outreach'), 'deal:deal people:owner also:also status:status priority:label due:date department:department', 'Outreach boards link a task to its deal');
   assert.equal(cols('clients'), 'client:client people:owner also:also status:status priority:label due:date department:department', 'Clients boards say which client (their Deal column went with Demos, §26)');
-  assert.equal(cols('marketing'), 'people:owner also:also status:status priority:label type:label channel:label approval:label due:date department:department');
+  assert.equal(cols('marketing'), 'people:owner also:also status:status priority:label type:label channel:label approval:label due:date location:text industry:text rating:label department:department');
   assert.equal(cols('pipeline'), 'details:text status:status people:people department:department');
   assert.deepEqual(Object.keys(PRIO), ['Urgent', 'High', 'Medium', 'Low']);
   assert.deepEqual(Object.keys(PRIORITY_HINTS), Object.keys(PRIO), 'every priority says what it means');
@@ -2571,6 +2571,32 @@ await check('§28 posting types: Features, Industry, Internal, Clients, Other (i
       .flatMap((b) => b.groups.flatMap((g) => g.items.map((it) => it.values.type))).filter(Boolean);
     assert.ok(used.length > 0 && used.every((t) => t in type.options), `seed types: ${[...new Set(used)].join(', ')}`);
     assert.deepEqual([...new Set(used)].sort(), ['Clients', 'Features', 'Industry', 'Internal', 'Other'], 'every type shows in the demo');
+  }
+});
+
+await check('§30 Events columns: Location, Industry, Rating before Department; shown (table and drawer) only on a board whose tasks use them; the Deal column still in every drawer', async () => {
+  const { usedColumns } = await import('../src/lib/boards.js');
+  const keys = SCHEMAS.marketing.columns.map((c) => c.key);
+  assert.deepEqual(keys.slice(-4), ['location', 'industry', 'rating', 'department']);
+  assert.deepEqual(Object.keys(SCHEMAS.marketing.columns.find((c) => c.key === 'rating').options), ['Essential', 'High', 'Medium']);
+  const shown = (items, opts) => usedColumns(SCHEMAS.marketing, items, opts).map((c) => c.key);
+  const posts = [{ values: { type: 'Industry' } }];
+  const events = [{ values: { location: 'Sydney' } }, { values: {} }];
+  assert.ok(!shown(posts).some((k) => ['location', 'industry', 'rating'].includes(k)), 'a posting board: none in the table');
+  assert.ok(!shown(posts, { drawer: true }).some((k) => ['location', 'industry', 'rating'].includes(k)), '...nor in its drawer');
+  assert.deepEqual(['location', 'industry', 'rating'].map((k) => shown(events).includes(k)), [true, false, false], 'each shows once a task uses it');
+  assert.deepEqual(['location', 'industry', 'rating'].map((k) => shown(events, { drawer: true }).includes(k)), [true, false, false], 'the drawer too');
+  // The Deal column (sparse: true): hidden in a table until used (and only for a deal that's still there), always in the drawer.
+  assert.equal(usedColumns(SCHEMAS.projects, [{ values: {} }]).some((c) => c.key === 'deal'), false);
+  assert.equal(usedColumns(SCHEMAS.projects, [{ values: { deal: 'gone' } }], { deals: [{ id: 'd1' }] }).some((c) => c.key === 'deal'), false);
+  assert.equal(usedColumns(SCHEMAS.projects, [{ values: { deal: 'd1' } }], { deals: [{ id: 'd1' }] }).some((c) => c.key === 'deal'), true);
+  assert.equal(usedColumns(SCHEMAS.projects, [], { drawer: true }).some((c) => c.key === 'deal'), true);
+  if (createSeed) {
+    const ev = createSeed().boards.find((b) => b.module === 'marketing' && b.name === 'Events');
+    const ps = createSeed().boards.find((b) => b.module === 'marketing' && b.name === 'Posting schedule');
+    const items = (b) => b.groups.flatMap((g) => g.items);
+    assert.ok(['location', 'industry', 'rating'].every((k) => usedColumns(SCHEMAS.marketing, items(ev)).some((c) => c.key === k)), 'demo Events shows them');
+    assert.ok(!usedColumns(SCHEMAS.marketing, items(ps)).some((c) => ['location', 'industry', 'rating'].includes(c.key)), 'demo Posting schedule doesn’t');
   }
 });
 

@@ -1437,3 +1437,18 @@ version that uses it. The `google` Edge Function (§9) gains the route `outreach
   its read fails). People's ids show as their names everywhere but People; a task's values are JSON. It exports what the
   admin can see (RLS decides: someone else's My list lines are never in it). Rules in `src/lib/exportData.js`; the file is
   written by `write-excel-file`, loaded only when exporting.
+
+## 30. Events: Location, Industry and Rating (no migration)
+
+- **Why** (owner, 2026-12-02): the 2027 industry events (a Google Doc of 18: date, event, location, industry, rating) go on
+  Marketing › Events with their own columns, owned by Josh, due on their start day (a month-only date on the 1st; TBC
+  and Various undated), grouped by month plus Date TBC.
+- **Columns**: `location` (text), `industry` (text) and `rating` (label: Essential, High, Medium) in
+  `BOARD_SCHEMAS.marketing`, after Due and before Department. They are `sparse: 'board'`: `usedColumns()`
+  (`src/lib/boards.js`, used by `TableView` and `ItemDrawer`) shows one in a board's table and drawer only once a task
+  on that board has a value in it, so the other Marketing boards look as before. The Deal column stays `sparse: true`
+  (hidden in tables until used, always in the drawer so the first can be set).
+- **Data**: the events are loaded with SQL run in the SQL editor (not in this repo): one transaction, re-runnable (groups
+  and tasks reused by name), owner Josh, Type Industry, each event's website as its first update.
+- **Tests**: `scripts/test-sync.mjs` §30 (the columns and where they show; the Deal column in the drawer; the demo's
+  Events board shows them, its Posting schedule doesn't).

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Check, ChevronDown, GripVertical, MessageCircle, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useStore } from '@/data/store';
-import { DEPARTMENTS, MODULE_LABELS, departmentOf, findBoard } from '@/lib/boards';
+import { DEPARTMENTS, MODULE_LABELS, departmentOf, findBoard, usedColumns } from '@/lib/boards';
 import { alsoOf, isWaiting, taggable } from '@/lib/work';
 import { itemWord } from '@/data/boards';
 import useTaskDrag from './useTaskDrag';
@@ -186,9 +186,8 @@ export default function TableView({ boardId, schema, groups, onOpen, onAdd, read
   const structure = !readOnly && !view; // the board's own controls
   const actionsCell = view ? Boolean(rowAction) : !readOnly;
   const { drag, over } = dnd;
-  // The board's columns; a `sparse` one (a Deal link) only once a task on the board uses it, for a deal that's still there.
-  const used = (c, v) => Boolean(v) && (c.type !== 'deal' || (state.deals || []).some((d) => d.id === v));
-  const columns = schema.columns.filter((c) => !c.sparse || all.some((g) => g.items.some((it) => used(c, it.values?.[c.key]))));
+  // The board's columns; a `sparse` one (a Deal link, Events' Location …) only once a task on the board uses it (usedColumns).
+  const columns = usedColumns(schema, all.flatMap((g) => g.items), { deals: state.deals || [] });
   // Wide enough for every column at its width (as the headings set them), with the Task column at least ~200px.
   const colWidth = (c) => (c.type === 'text' ? 220 : c.type === 'client' || c.type === 'deal' ? 176 : 124);
   const minWidth = Math.max(820, 340 + columns.reduce((t, c) => t + colWidth(c), 0));

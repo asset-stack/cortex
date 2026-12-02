@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Pencil, Trash2, X } from 'lucide-react';
 import { useStore, useUsers } from '@/data/store';
 import { useAccess } from '@/lib/access';
-import { DEPARTMENTS, MODULE_LABELS, boardHref, boardTitle, departmentOf, findBoard, sameAudience } from '@/lib/boards';
+import { DEPARTMENTS, MODULE_LABELS, boardHref, boardTitle, departmentOf, findBoard, sameAudience, usedColumns } from '@/lib/boards';
 import { alsoOf, isWaiting, taggable } from '@/lib/work';
 import { itemWord } from '@/data/boards';
 import { Avatar, ClientPicker, ConfirmModal, DealPicker, Drawer, InlineRename, LabelPicker, OwnerPicker, PeoplePicker, QuickAdd } from '@/components/ui';
@@ -77,7 +77,7 @@ export default function ItemDrawer({ boardId, schema, itemId, onClose, readOnly 
             onBlur={() => setNameDraft(null)} />
 
           <div className="grid grid-cols-2 gap-3">
-            {schema.columns.map((c) => (
+            {usedColumns(schema, (board?.groups || []).flatMap((g) => g.items || []), { deals: state.deals || [], drawer: true }).map((c) => (
               <div key={c.key} className={cn('flex flex-col gap-1.5', c.type === 'text' && 'col-span-2')}>
                 <span className="text-[12px] dimmer">{c.label}</span>
                 {c.type === 'owner' && (

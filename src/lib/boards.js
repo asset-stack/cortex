@@ -32,6 +32,18 @@ export const MODULE_HOMES = {
   outreach: { id: 'outreach:home', href: '#/outreach', title: 'Email dashboard' },
   clients: { id: 'clients:home', href: '#/clients', title: 'Clients' },
 };
+/**
+ * A board's columns as shown (§22, §30): a `sparse` column only once a task on the board has a value in it (a Deal: one
+ * for a deal that's still there). In a task's drawer (`drawer`), `sparse: true` (the Deal) always shows, so the first one
+ * can be set; `sparse: 'board'` (Events' Location, Industry, Rating) only on a board that uses it, like the table.
+ * `items`: the board's tasks; `deals`: state.deals.
+ */
+export function usedColumns(schema, items, { deals = [], drawer = false } = {}) {
+  const used = (c, v) => Boolean(v) && (c.type !== 'deal' || deals.some((d) => d.id === v));
+  return (schema?.columns || []).filter((c) => !c.sparse || (drawer && c.sparse !== 'board')
+    || (items || []).some((it) => used(c, it.values?.[c.key])));
+}
+
 export const FIRST_GROUP_COLOR = '#c9ffe6';
 export const GROUP_COLORS = ['#c9ffe6', '#bfe9ff', '#ead9ff', '#ffe6b0', '#ffd6e0', '#e6eaf2', '#d6e4ff'];
 

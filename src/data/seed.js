@@ -152,8 +152,9 @@ function boards(clientId = () => '', dealId = () => '') {
     ]),
     board('marketing', 'Events', [
       group('Upcoming', '#ffe6b0', [
-        item('Golf Day', { people: ['hello'], status: 'Done', priority: 'High', type: 'Industry', channel: 'LinkedIn', approval: 'Yes', due: '2026-10-12' }),
-        item('Local government conference stand', { people: ['david'], status: 'Not started', priority: 'Medium', type: 'Industry', channel: 'Website', approval: '', due: '2026-11-19' }),
+        item('Golf Day', { people: ['hello'], status: 'Done', priority: 'High', type: 'Industry', channel: 'LinkedIn', approval: 'Yes', due: '2026-10-12', location: 'Gold Coast', industry: 'Community', rating: 'Medium' }),
+        item('Local government conference stand', { people: ['david'], status: 'Not started', priority: 'Medium', type: 'Industry', channel: 'Website', approval: '', due: '2026-11-19', location: 'Sydney', industry: 'Local government', rating: 'Essential' }),
+        item('Water industry expo', { people: ['josh'], status: 'Not started', type: 'Industry', channel: '', approval: '', due: '2027-05-04', location: 'Melbourne', industry: 'Water and utilities', rating: 'High' }),
       ]),
     ]),
     board('outreach', 'Sales Tasks', [
