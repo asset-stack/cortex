@@ -2586,6 +2586,11 @@ await check('§27 My list: one clean line each (trimmed, one line, ≤ 500); a p
   assert.deepEqual(ml.listOf(st).map((x) => x.id), ['a', 'b', 'c'], 'Ann’s only, by position then when added');
   assert.deepEqual(ml.listOf(st, 'stu').map((x) => x.id), ['z']);
   assert.deepEqual(ml.listOf({}), []);
+  // Moving a line (§27): before another, or to the end; an unknown line, or before itself, changes nothing.
+  const abcd = ['a', 'b', 'c', 'd'];
+  assert.deepEqual([ml.placeLine(abcd, 'd', 'a'), ml.placeLine(abcd, 'b', 'a'), ml.placeLine(abcd, 'b', 'd'), ml.placeLine(abcd, 'a', null),
+    ml.placeLine(abcd, 'x', 'a'), ml.placeLine(abcd, 'b', 'b'), ml.placeLine(abcd, 'c', 'gone'), ml.placeLine(st.myList, 'c', 'b'), ml.placeLine(null, 'a')],
+  [['d', 'a', 'b', 'c'], ['b', 'a', 'c', 'd'], ['a', 'c', 'b', 'd'], ['b', 'c', 'd', 'a'], abcd, abcd, abcd, ['c', 'b', 'z', 'a'], []]);
   // The day's meetings: Google meetings and the team's meetings, events and reminders on it (an all-day one over several
   // days on each), never tasks, posts, invoices or contracts.
   const cal = await import('../src/lib/calendar.js');

@@ -38,7 +38,7 @@ Anyone can set the owner and the priority. If two things feel Urgent, ask an adm
 
 ## Start the day on your Dashboard
 1. **My list**, at the top: your own list, for anything you want to jot down. Type a line and press Enter, tick it when
-   it's done, click it to change it, or delete it. It isn't linked to any task, day or deal, it stays until you delete
+   it's done, click it to change it, move it up or down (the arrows, or drag it by its grip on a computer), or delete it. It isn't linked to any task, day or deal, it stays until you delete
    it, and only you see it (admins too).
 2. **Waiting on you**: accept what's been handed to you.
 3. **Today's meetings**: everyone's meetings and the team's events for the day (the title opens the Calendar).

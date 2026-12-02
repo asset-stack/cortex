@@ -6270,20 +6270,21 @@ async function phase17(ctx) {
   await as(david);
   const davidLine = (await one("insert into my_list (text, position) values ('Example admin line', 1) returning id")).id;
   res.adminSeesHello = (await rows('select id from my_list where id = $1', [helloLine])).length;
-  res.adminChangesHello = (await db.query("update my_list set text = 'x' where id = $1", [helloLine])).affectedRows || 0;
+  res.adminChangesHello = (await db.query("update my_list set text = 'x', position = 9 where id = $1", [helloLine])).affectedRows || 0;
   res.adminDeletesHello = (await db.query('delete from my_list where id = $1', [helloLine])).affectedRows || 0;
   await as(boss);
   res.superSeesOthers = (await rows('select id from my_list where id = any($1)', [[helloLine, davidLine]])).length;
   await as(hello);
   res.helloSees = (await rows('select id from my_list')).map((r) => r.id).join(',') === helloLine;
-  res.helloUpdates = (await db.query("update my_list set text = 'Changed', done = true where id = $1", [helloLine])).affectedRows || 0;
+  res.helloUpdates = (await db.query("update my_list set text = 'Changed', done = true, position = 5 where id = $1", [helloLine])).affectedRows || 0;
   // protect_my_list: each on its own, so RLS can't be what stops it. Changing when it was made (RLS allows the row) and
   // handing it to someone else (RLS would refuse the new owner) both go through, and the trigger keeps the old values.
   res.changeMade = await affected('update my_list set created_at = $1 where id = $2', ['2020-01-01T00:00:00Z', helloLine]);
   res.changeOwner = await affected('update my_list set user_id = $1 where id = $2', [alice, helloLine]);
   await as(null);
-  const kept = await one('select user_id, created_at, text, done from my_list where id = $1', [helloLine]);
-  res.keptOwner = kept.user_id === hello && new Date(kept.created_at).getUTCFullYear() !== 2020 && kept.text === 'Changed' && kept.done === true;
+  const kept = await one('select user_id, created_at, text, done, position from my_list where id = $1', [helloLine]);
+  res.keptOwner = kept.user_id === hello && new Date(kept.created_at).getUTCFullYear() !== 2020 && kept.text === 'Changed' && kept.done === true
+    && kept.position === 5; // moved in their list (§27)
   await as(hello);
   res.helloDeletes = (await db.query('delete from my_list where id = $1', [helloLine])).affectedRows || 0;
   // Deactivated: nothing (is_staff()), not even their own lines.

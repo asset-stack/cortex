@@ -13,3 +13,13 @@ export const listOf = (state, personId = state?.me) => (state?.myList || [])
   .map((x, n) => ({ x, n }))
   .sort((a, b) => (a.x.position ?? 0) - (b.x.position ?? 0) || String(a.x.createdAt || '').localeCompare(String(b.x.createdAt || '')) || a.n - b.n)
   .map(({ x }) => x);
+
+/** The order of `lines` (ids, or lines with an id) with `id` moved before `beforeId`, or to the end when `beforeId` is
+ *  null. → [id] (unchanged when `id` isn't there, or `beforeId` is `id` itself). */
+export const placeLine = (lines, id, beforeId = null) => {
+  const ids = (lines || []).map((x) => (typeof x === 'string' ? x : x.id));
+  if (!ids.includes(id) || beforeId === id) return ids;
+  const rest = ids.filter((x) => x !== id);
+  const at = beforeId == null ? -1 : rest.indexOf(beforeId);
+  return at < 0 ? (beforeId == null ? [...rest, id] : ids) : [...rest.slice(0, at), id, ...rest.slice(at)];
+};

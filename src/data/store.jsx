@@ -19,7 +19,7 @@ import {
 import { TEAM_TIMEZONE, browserTimezone, daysBetween, invoiceTotals, localYmd, parseAmount, ymdIn } from '@/lib/format';
 import { acceptedValues, boardValues, itemRef, newTaskValues, nextValues, todoForItem, todoItemId } from '@/lib/work';
 import { canAddEntry, canChangeEntry, carryDealEntriesLocal, cleanEntry, dropDealEntriesLocal } from '@/lib/crm';
-import { cleanListText, listOf } from '@/lib/myList';
+import { cleanListText, listOf, placeLine } from '@/lib/myList';
 import { categoryOf } from '@/lib/timesheet';
 import { cleanTool } from '@/lib/tools';
 import { cleanCalendarEvent } from '@/lib/calendar';
@@ -908,6 +908,20 @@ function createActions(mutate, mode) {
       if (!x) return false;
       d.myList = d.myList.filter((i) => i !== x);
       return true;
+    }),
+    // Move one of your lines before another of yours (`beforeId`), or to the end (null): your lines are numbered 0, 1, 2…
+    // in the new order (§27). → false when nothing changes.
+    moveListItem: (id, beforeId = null) => !absent('my_list') && mutate((d) => {
+      const mine = listOf(d, d.me);
+      if (!mine.some((x) => x.id === id) || (beforeId != null && !mine.some((x) => x.id === beforeId))) return false;
+      const order = placeLine(mine, id, beforeId);
+      if (order.every((lineId, n) => lineId === mine[n].id)) return false; // already there
+      let changed = false;
+      order.forEach((lineId, n) => {
+        const x = mine.find((i) => i.id === lineId);
+        if (x.position !== n) { x.position = n; changed = true; }
+      });
+      return changed;
     }),
 
     // ── Clients: edit access to clients ──

@@ -1353,6 +1353,10 @@ version that uses it. The `google` Edge Function (§9) gains the route `outreach
   adds it at the end and keeps the box ready for the next. After a delete, focus goes to the next line (else the one
   before, else the add box). Text is one line, spaces collapsed, at most 500 characters (`cleanListText()`). Only on your
   own Dashboard (an admin looking at someone else's sees none).
+- **Moving lines** (owner, 2026-12-02): Move up / Move down on each line (focus stays on the arrow; the ends are off),
+  and on a computer drag a line by its grip, dropping it before or after another (its own drag type, so board drags
+  don't land there). The store's `moveListItem(id, beforeId)` numbers your lines 0, 1, 2… in the new order
+  (`placeLine()` in `src/lib/myList.js`); `my_list.position` already existed, so no migration.
 - **State and table** (0017): `myList: [{ id, user, text, done, position, createdAt }]` ⇄ `public.my_list` (`id`,
   `user_id → profiles on delete cascade`, default `auth.uid()`; `text` ≤ 500; `done`; `position`; `created_at`). Synced,
   with `since: '0017_my_list.sql'`: until 0017 runs Cortex opens, My list is hidden and admins see which file to run.
