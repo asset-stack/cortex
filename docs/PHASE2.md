@@ -1447,7 +1447,9 @@ version that uses it. The `google` Edge Function (§9) gains the route `outreach
   `BOARD_SCHEMAS.marketing`, after Due and before Department. They are `sparse: 'board'`: `usedColumns()`
   (`src/lib/boards.js`, used by `TableView` and `ItemDrawer`) shows one in a board's table and drawer only once a task
   on that board has a value in it, so the other Marketing boards look as before. The Deal column stays `sparse: true`
-  (hidden in tables until used, always in the drawer so the first can be set).
+  (hidden in tables until used, always in the drawer so the first can be set). Where Location shows (its `lead`), the
+  date and Location come first, before Status (owner, 2026-12-02), in the table and the drawer; elsewhere Due stays
+  after Approval.
 - **Data**: the events are loaded with SQL run in the SQL editor (not in this repo): one transaction, re-runnable (groups
   and tasks reused by name), owner Josh, Type Industry, each event's website as its first update.
 - **Tests**: `scripts/test-sync.mjs` §30 (the columns and where they show; the Deal column in the drawer; the demo's

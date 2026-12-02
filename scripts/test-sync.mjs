@@ -2586,6 +2586,12 @@ await check('§30 Events columns: Location, Industry, Rating before Department; 
   assert.ok(!shown(posts, { drawer: true }).some((k) => ['location', 'industry', 'rating'].includes(k)), '...nor in its drawer');
   assert.deepEqual(['location', 'industry', 'rating'].map((k) => shown(events).includes(k)), [true, false, false], 'each shows once a task uses it');
   assert.deepEqual(['location', 'industry', 'rating'].map((k) => shown(events, { drawer: true }).includes(k)), [true, false, false], 'the drawer too');
+  // Where Location shows, the date and Location come first, before Status (owner, 2026-12-02); elsewhere the order stays.
+  const rated = [{ values: { location: 'Sydney', industry: 'Water', rating: 'High' } }];
+  assert.equal(shown(rated).join(' '), 'people also due location status priority type channel approval industry rating department');
+  assert.equal(shown(rated, { drawer: true }).join(' '), 'people also due location status priority type channel approval industry rating department');
+  assert.equal(shown(posts).join(' '), 'people also status priority type channel approval due department', 'a posting board keeps Due after Approval');
+  assert.equal(usedColumns(SCHEMAS.projects, []).map((c) => c.key).join(' '), SCHEMAS.projects.columns.filter((c) => !c.sparse).map((c) => c.key).join(' '), 'other modules untouched');
   // The Deal column (sparse: true): hidden in a table until used (and only for a deal that's still there), always in the drawer.
   assert.equal(usedColumns(SCHEMAS.projects, [{ values: {} }]).some((c) => c.key === 'deal'), false);
   assert.equal(usedColumns(SCHEMAS.projects, [{ values: { deal: 'gone' } }], { deals: [{ id: 'd1' }] }).some((c) => c.key === 'deal'), false);

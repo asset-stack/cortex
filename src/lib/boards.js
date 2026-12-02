@@ -36,12 +36,20 @@ export const MODULE_HOMES = {
  * A board's columns as shown (§22, §30): a `sparse` column only once a task on the board has a value in it (a Deal: one
  * for a deal that's still there). In a task's drawer (`drawer`), `sparse: true` (the Deal) always shows, so the first one
  * can be set; `sparse: 'board'` (Events' Location, Industry, Rating) only on a board that uses it, like the table.
+ * A shown column with `lead` ([keys]) puts those columns, in that order, before Status (Events: Due, then Location).
  * `items`: the board's tasks; `deals`: state.deals.
  */
 export function usedColumns(schema, items, { deals = [], drawer = false } = {}) {
   const used = (c, v) => Boolean(v) && (c.type !== 'deal' || deals.some((d) => d.id === v));
-  return (schema?.columns || []).filter((c) => !c.sparse || (drawer && c.sparse !== 'board')
+  const shown = (schema?.columns || []).filter((c) => !c.sparse || (drawer && c.sparse !== 'board')
     || (items || []).some((it) => used(c, it.values?.[c.key])));
+  const lead = shown.find((c) => c.lead)?.lead;
+  const at = shown.findIndex((c) => c.key === 'status');
+  if (!lead || at < 0) return shown;
+  const first = lead.map((key) => shown.find((c) => c.key === key)).filter(Boolean);
+  const rest = shown.filter((c) => !first.includes(c));
+  const before = rest.findIndex((c) => c.key === 'status');
+  return [...rest.slice(0, before), ...first, ...rest.slice(before)];
 }
 
 export const FIRST_GROUP_COLOR = '#c9ffe6';

@@ -64,8 +64,8 @@ export const BOARD_SCHEMAS = {
       { key: 'approval', label: 'Approval', type: 'label', options: { Yes: '#00c875', No: '#a25ddc', Pending: '#579bfc' } },
       { key: 'due', label: 'Due', type: 'date' },
       // Events (§30): shown only on a board whose tasks use them (`sparse: 'board'`, usedColumns()), so the other Marketing
-      // boards look as before.
-      { key: 'location', label: 'Location', type: 'text', sparse: 'board' },
+      // boards look as before. `lead`: where Location shows, the date and Location come first, before Status.
+      { key: 'location', label: 'Location', type: 'text', sparse: 'board', lead: ['due', 'location'] },
       { key: 'industry', label: 'Industry', type: 'text', sparse: 'board' },
       { key: 'rating', label: 'Rating', type: 'label', options: { Essential: '#e2445c', High: '#fdab3d', Medium: '#579bfc' }, sparse: 'board' },
       DEPARTMENT,
