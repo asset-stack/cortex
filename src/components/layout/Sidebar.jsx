@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Building, Building2, CalendarDays, ChevronDown, Contact, FolderKanban, GitBranch, LayoutDashboard, Loader2, LogOut, Mail, Megaphone, PanelLeftClose,
-  PanelLeftOpen, Plus, RotateCcw, Settings, Users,
+  PanelLeftOpen, Plus, RotateCcw, Search, Settings, Users,
 } from 'lucide-react';
 import { useStore, useUsers } from '@/data/store';
 import { Avatar, Modal, Popover } from '@/components/ui';
@@ -15,6 +15,7 @@ const navRoute = (route, sub) => (route === 'projects' && sub === DEAL_TASKS_BOA
 import { hashParam } from '@/lib/router';
 import { cn } from '@/lib/cn';
 import Logo from '@/components/Logo';
+import { openCommandBar } from '@/components/CommandBar';
 
 // Everything a page can link to, in nav order. `module` pages show only when the user can at least view that module
 // (src/lib/access.js); the former Admin board is part of Projects (shown as Operations §18–§28, Projects again §29).
@@ -243,13 +244,20 @@ export default function Sidebar({ route: at, sub }) {
   const [adding, setAdding] = useState(null); // module getting a new board
 
   return (
-    <aside className={cn('glass glass-rim hidden md:flex shrink-0 flex-col m-4 mr-0 rounded-[30px] transition-[width] duration-300', collapsed ? 'w-[76px]' : 'w-[220px]')}>
+    <aside className={cn('glass glass-rim hidden md:flex shrink-0 flex-col m-4 mr-0 rounded-[22px] transition-[width] duration-300', collapsed ? 'w-[76px]' : 'w-[220px]')}>
       <div className="flex items-center gap-2.5 px-5 pt-5 pb-5">
         <div className="relative shrink-0">
-          <div className="grid h-9 w-9 place-items-center rounded-xl bg-white shadow-[0_6px_18px_rgba(35,55,238,0.35)]"><Logo size={24} /></div>
+          <div className="grid h-9 w-9 place-items-center rounded-xl bg-white"><Logo size={24} /></div>
           <SyncDot className="absolute -right-1 -top-1" />
         </div>
         {!collapsed && <div className="font-extrabold text-[16px]">Cortex</div>}
+      </div>
+      <div className="px-3 pb-3">
+        <button type="button" onClick={openCommandBar} aria-label="Search or add a task (⌘K)" title="Search or add a task (⌘K)"
+          className={cn('flex h-9 w-full items-center gap-2 rounded-xl chip text-[13px] dim', collapsed ? 'justify-center' : 'px-3')}>
+          <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
+          {!collapsed && <><span className="flex-1 text-left">Search</span><kbd className="kbd">⌘K</kbd></>}
+        </button>
       </div>
       <nav className="flex flex-1 flex-col gap-1 overflow-y-auto px-3 text-[14px]">
         {nav.map((item) => {
@@ -310,6 +318,7 @@ export function MobileNav({ route: at, sub }) {
           ))}
         </nav>
         <div className="flex shrink-0 items-center gap-1 dim">
+          <button type="button" onClick={openCommandBar} aria-label="Search or add a task" className="grid h-9 w-9 place-items-center rounded-full chip"><Search className="h-4 w-4" /></button>
           <SyncDot className="mx-1" />
           <ResetDemo />
           <AccountMenu showName={false} align="right" />

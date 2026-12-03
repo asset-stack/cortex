@@ -80,7 +80,7 @@ export default function Dashboard() {
   return (
     <div>
       <div className="flex items-center justify-between gap-4">
-        <h1 className="page-title text-[34px] md:text-[44px] leading-none">{self ? `${greeting()}, ${person?.name}` : person?.name}</h1>
+        <h1 className="page-title text-[26px] md:text-[30px] leading-none">{self ? `${greeting()}, ${person?.name}` : person?.name}</h1>
         <div className="flex shrink-0 items-center gap-2">
           {self && (
             <button type="button" onClick={() => setLogging(true)} aria-label="Log time" title="Log time"
@@ -104,7 +104,7 @@ export default function Dashboard() {
         { value: load.waiting, label: 'Waiting on you', tint: '#f59e0b' },
         { value: load.urgent, label: 'Urgent', tint: '#e2445c' },
         { value: load.overdue, label: 'Overdue', tint: '#7c3aed' },
-        { value: dayTodos.length, label: offset === 0 ? 'To-dos today' : 'To-dos', tint: '#334155' },
+        { value: dayTodos.length, label: offset === 0 ? 'To-dos today' : 'To-dos', tint: '#94a3b8' },
       ]} />
 
       <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">

@@ -142,7 +142,7 @@ export default function Board({ board, embedded = false, title: named = '' }) {
         <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-3">
           {embedded
             ? <h2 ref={heading} tabIndex={-1} className="page-title min-w-0 break-words text-[26px] md:text-[32px] leading-none outline-none">{title}</h2>
-            : <h1 ref={heading} tabIndex={-1} className="page-title min-w-0 break-words text-[34px] md:text-[44px] leading-none outline-none">{title}</h1>}
+            : <h1 ref={heading} tabIndex={-1} className="page-title min-w-0 break-words text-[26px] md:text-[30px] leading-none outline-none">{title}</h1>}
           {!embedded && people.length > 1 && <PersonSwitch value={board.owner} onChange={showPerson} people={people} />}
         </div>
         <div className="flex shrink-0 items-center gap-2">

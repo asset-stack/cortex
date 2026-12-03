@@ -135,7 +135,7 @@ function PipelineIndex() {
     <div>
       <PageHeader title="Pipeline" action={editable ? 'Create deal' : undefined} onAction={() => setAdding(DEAL_STAGES[0])} />
       <KpiRow items={[
-        { value: open.length, label: 'Open deals', tint: '#334155' },
+        { value: open.length, label: 'Open deals', tint: '#94a3b8' },
         { value: compactMoney(sum(open)), label: 'Open deal amount', tint: '#7c3aed' },
         { value: compactMoney(sum(open, weighted)), label: 'Weighted amount', tint: '#0f9f8f' },
         { value: compactMoney(sum(won)), label: `Won (${won.length})`, tint: '#f59e0b' },

@@ -3170,6 +3170,23 @@ await check('crm: CRM contacts import (HubSpot export headers), CSV export, last
   assert.deepEqual([last.company.get('c1'), last.deal.get('d1')], ['2026-11-20', '2026-11-20']);
 });
 
+await check('quick add (§32): a task in plain words → name, due, priority, owner and board', async () => {
+  const { parseQuickAdd } = await import('../src/lib/quickAdd.js');
+  const o = { users: [{ id: 'josh', name: 'Josh' }, { id: 'david', name: 'David Example' }], boards: [{ id: 'b1', name: 'Landing Page' }, { id: 'b2', name: 'Tender Portal' }], me: 'david', today: '2026-12-03' }; // a Thursday
+  const t = (s) => parseQuickAdd(s, o);
+  assert.deepEqual(t('Call Stu re cement demo tomorrow !urgent @Josh #landing'), { name: 'Call Stu re cement demo', due: '2026-12-04', priority: 'Urgent', owner: 'josh', board: 'b1' });
+  assert.deepEqual(t('Send proposal by Friday p2'), { name: 'Send proposal', due: '2026-12-04', priority: 'High', owner: '', board: '' });
+  assert.equal(t('Board pack next fri @me').due, '2026-12-11');
+  assert.equal(t('Board pack next fri @me').owner, 'david');
+  assert.equal(t('Thursday review').due, '2026-12-10', 'a weekday is the next one, never today');
+  assert.deepEqual([t('Review deck on 15 Dec').due, t('Review deck Dec 15th').due, t('Pay invoice 2/1').due, t('x 1 Jan').due], ['2026-12-15', '2026-12-15', '2027-01-02', '2027-01-01']);
+  assert.deepEqual([t('Fix bug in 3 days #tender').due, t('Fix bug in 2 weeks').due, t('Plan next week').due], ['2026-12-06', '2026-12-17', '2026-12-07']);
+  assert.deepEqual(t('Monday standup notes next week'), { name: 'Monday standup notes', due: '2026-12-07', priority: '', owner: '', board: '' });
+  assert.deepEqual(t('Email @nobody about #nothing'), { name: 'Email @nobody about #nothing', due: '', priority: '', owner: '', board: '' }, 'unknown @ and # stay in the name');
+  assert.deepEqual(t('urgent: fix the login'), { name: 'urgent: fix the login', due: '', priority: '', owner: '', board: '' }, 'a bare word is not a priority');
+  assert.equal(t('Call 31 Feb').due, '', 'no such day');
+});
+
 await check('pipeline: Work in Progress has a row per client with Details (text), Status and Contact (people), no dates', async () => {
   const data = await import('../src/data/boards.js');
   const wip = data.BOARD_SCHEMAS.pipeline;

@@ -1509,3 +1509,28 @@ version that uses it. The `google` Edge Function (§9) gains the route `outreach
   filters, sort and columns while Cortex stays open (`memory`; not across reloads).
 - **Tests**: `scripts/test-db.mjs` §130–133; `scripts/test-sync.mjs` *crm (0018, §31)*, *crm: CRM contacts import*,
   *crm: linkDealsToCompanies*.
+
+## 32. Speed and a calmer look: the ⌘K bar, quick add, keys, Needs attention (no migration)
+
+- **Why** (owner, 2026-12-03): "the best internal tool in the world: efficient, reads our emails, creates tasks, a modern
+  design". This section is the speed and design part; §33 is the email part.
+- **⌘K bar** (`src/components/CommandBar.jsx`, mounted in `App.jsx`; the sidebar's **Search** and the phone header's
+  search button open it): searches pages, boards, tasks, companies, contacts, deals and invoice numbers the viewer may
+  see (each with its own rule: `canViewBoard`, `canViewCompany`, Pipeline / Clients view), newest-first nothing, done
+  tasks last; Enter opens. Typing a task offers **New task**, first when the words read as a task (a date, priority,
+  @owner or #board) or nothing matches, else after the matches.
+- **Quick add** (`parseQuickAdd()` in `src/lib/quickAdd.js`): a date (today, tomorrow, a weekday: the next one, next
+  fri, next week, in N days / weeks, 15 Dec, Dec 15th, 2/1 day first, ISO), `!urgent` / `!high` / `!medium` / `!low`
+  or p1–p4, `@name` (first name, or @me), `#board` (the start of a board's name, spaces left out); the last date in the
+  words wins, and "by / on / due / before" goes with it. The task goes on the #board, else the typist's own page, else
+  their first editable Projects board, first group, owned by the @name or them, through `addItem` (so `boardValues` and
+  the board's rules apply).
+- **Keys**: ⌘K / Ctrl+K anywhere; when not typing, `/` or `c` opens the bar, `?` lists the keys, `g` then a letter
+  goes to a page (d Dashboard, k Calendar, t Team, c Contacts, o Companies, p Pipeline, l Clients, e Outreach, s Settings),
+  only pages the viewer has.
+- **Needs attention** ranks by its worst reason (`ATTENTION`), then priority, then the longest overdue; chips filter by
+  reason with counts; **Move N overdue to <date>** moves every overdue task on boards the viewer edits (`updateItem`).
+- **Design**: `src/styles/index.css` restyles the existing classes: a quiet dark canvas with a faint accent glow (the
+  photograph is retired), solid surfaces (`--surface`, `--line`), one accent (`--accent` #5b63f6), muted status pills (a
+  dark veil over the status colour, 8px radius), quieter chips, fields with an accent focus ring, page titles 26/30px,
+  KPI tiles as plain cards with a coloured dot. `.surface-pop`, `.kbd` and `.chip-xs` are new.

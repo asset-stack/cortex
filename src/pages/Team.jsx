@@ -80,7 +80,7 @@ function Person({ user }) {
         <div className="flex min-w-0 items-center gap-3">
           <Avatar userId={user.id} size={44} ring={false} />
           <div className="min-w-0">
-            <h1 className="page-title truncate text-[34px] md:text-[44px] leading-none">{user.name}</h1>
+            <h1 className="page-title truncate text-[26px] md:text-[30px] leading-none">{user.name}</h1>
             {user.timezone && <div className="mt-1 text-[12.5px] dimmer">{localClock(user.timezone)}</div>}
           </div>
         </div>

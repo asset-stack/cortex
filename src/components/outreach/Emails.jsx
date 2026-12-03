@@ -168,7 +168,7 @@ export default function Emails() {
       {data.error && <p role="alert" className="mt-3 text-[13px] text-amber-200">{data.error}</p>}
 
       <Kpis items={[
-        { value: totals.sent, label: 'Sent', tint: '#334155' },
+        { value: totals.sent, label: 'Sent', tint: '#94a3b8' },
         { value: sentToday, label: 'Sent today', tint: '#2f6f86' },
         { value: totals.started, label: 'Prospects', tint: '#3157a4' },
         { value: totals.replies, label: 'Replies', tint: '#0f9f6f' },

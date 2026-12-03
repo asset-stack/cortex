@@ -381,7 +381,7 @@ export function SearchField({ value, onChange, placeholder = 'Search' }) {
 export function PageHeader({ title, action, onAction }) {
   return (
     <div className="flex items-center justify-between gap-4">
-      <h1 tabIndex={-1} className="page-title text-[34px] md:text-[44px] leading-none outline-none">{title}</h1>
+      <h1 tabIndex={-1} className="page-title text-[26px] md:text-[30px] leading-none outline-none">{title}</h1>
       {action && (
         <button type="button" onClick={onAction} className="btn-primary inline-flex items-center gap-2 rounded-full px-5 h-11 font-semibold shrink-0">
           <Plus className="h-4 w-4" />{action}
@@ -393,11 +393,13 @@ export function PageHeader({ title, action, onAction }) {
 
 export function KpiRow({ items }) {
   return (
-    <div className="mt-7 grid grid-cols-2 lg:grid-cols-4 gap-4">
+    <div className="mt-6 grid grid-cols-2 lg:grid-cols-4 gap-3">
       {items.map(({ value, label, tint }) => (
-        <div key={label} className="glass glass-rim float rounded-[24px] p-5" style={{ background: `linear-gradient(155deg, ${tint}99, ${tint}33)` }}>
-          <div className="text-[30px] font-black tracking-[-0.03em] leading-none tnum">{value}</div>
-          <div className="mt-2 text-[13px] dim">{label}</div>
+        <div key={label} className="glass rounded-[18px] p-4 md:p-5">
+          <div className="flex items-center gap-2 text-[12.5px] dim">
+            <span aria-hidden="true" className="h-2 w-2 rounded-full" style={{ background: tint }} />{label}
+          </div>
+          <div className="mt-2 text-[26px] font-bold tracking-[-0.03em] leading-none tnum">{value}</div>
         </div>
       ))}
     </div>

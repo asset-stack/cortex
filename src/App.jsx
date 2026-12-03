@@ -13,6 +13,7 @@ import Team from '@/pages/Team';
 import Calendar from '@/pages/Calendar';
 import Pipeline from '@/pages/Pipeline';
 import Contacts from '@/pages/Contacts';
+import CommandBar from '@/components/CommandBar';
 import Companies from '@/pages/Companies';
 import Clients from '@/pages/Clients';
 import Outreach from '@/pages/Outreach';
@@ -108,6 +109,7 @@ export default function App() {
               {access.role === 'superadmin' && <CrmLinker />}
             </div>
           </main>
+          <CommandBar />
           <div ref={dock} className="pointer-events-none absolute inset-x-0 bottom-0 px-4 pb-4 md:px-8">
             <div className="pointer-events-auto mx-auto max-w-[1240px] no-print"><ChatDock /></div>
           </div>
