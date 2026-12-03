@@ -3107,6 +3107,40 @@ await check('crm (0018, §31): company access mirrors the policies; contacts, de
   assert.deepEqual(seedLib.migrate(structuredClone(demo)), demo, 'migrate() runs it once');
 });
 
+await check('crm: linkDealsToCompanies (the app\'s 0019 backfill) links every deal once, one prospect per organisation', async () => {
+  const crm = await import('../src/lib/companies.js');
+  let n = 0;
+  const newId = () => `x-${++n}`;
+  const s = {
+    me: 'u1',
+    clients: [{ id: 'c-won', name: 'Example Won Co', lifecycle: 'customer', contacts: [] }],
+    contacts: [{ id: 'o-1', name: 'Pat', email: 'Pat@Example.com ', owner: 'u2' }],
+    deals: [
+      { id: 'd-made', name: 'Example Won Co', stage: 'Proposal sent', clientId: 'c-won' },
+      { id: 'd-1', name: 'Example Prospect Co', stage: 'Demos', contact: 'u1', contactId: 'o-1', source: 'lyco' },
+      { id: 'd-2', name: '  example   prospect co ', stage: 'Opportunities' },
+      { id: 'd-3', name: 'Example Fresh Lead', stage: 'Opportunities' },
+      { id: 'd-4', name: 'example won co', stage: 'Contacted' },
+      { id: 'd-5', name: 'Another', stage: 'Demos', contactId: 'o-1' },
+    ],
+  };
+  assert.equal(crm.linkDealsToCompanies(s, { newId }), 6);
+  const by = (id) => s.deals.find((d) => d.id === id);
+  const co = (id) => s.clients.find((c) => c.id === by(id).companyId);
+  assert.deepEqual([by('d-made').companyId, by('d-made').stage], ['c-won', 'Closed won']);
+  assert.equal(by('d-4').companyId, 'c-won', 'an upsell goes to the customer of the same name');
+  assert.equal(by('d-1').companyId, by('d-2').companyId, 'one company per organisation');
+  assert.deepEqual([co('d-1').name, co('d-1').lifecycle, co('d-1').source], ['Example Prospect Co', 'opportunity', 'lyco']);
+  assert.equal(co('d-3').lifecycle, 'lead');
+  assert.deepEqual(co('d-1').contacts.map((p) => [p.name, p.email, p.owner, p.leadStatus]), [['Pat', 'pat@example.com', 'u2', 'Open deal']]);
+  assert.deepEqual(by('d-1').contactIds, [co('d-1').contacts[0].id]);
+  assert.equal(co('d-5').contacts.length, 1, 'the same outreach contact at another company is its own contact there');
+  assert.equal(s.clients.length, 4);
+  const before = JSON.stringify(s);
+  assert.equal(crm.linkDealsToCompanies(s, { newId }), 0, 'nothing left to link');
+  assert.equal(JSON.stringify(s), before);
+});
+
 await check('pipeline: Work in Progress has a row per client with Details (text), Status and Contact (people), no dates', async () => {
   const data = await import('../src/data/boards.js');
   const wip = data.BOARD_SCHEMAS.pipeline;

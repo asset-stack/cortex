@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { useRoute } from '@/lib/router';
+import { useStore } from '@/data/store';
 import { MODULES, useAccess } from '@/lib/access';
 import Sidebar, { MobileNav } from '@/components/layout/Sidebar';
 import ChatDock from '@/components/chat/ChatDock';
@@ -42,6 +43,20 @@ function allowed(route, access) {
   if (route === 'settings') return access.isAdmin;
   if (route === 'contacts' || route === 'companies') return access.canView('pipeline') || access.canView('clients');
   return !MODULES.includes(route) || access.canView(route);
+}
+
+// Live mode, the SuperAdmin: deals with no company get one (0019's backfill, done by the app), once 0018 has run and
+// whenever new ones arrive.
+function CrmLinker() {
+  const { state, actions, missing } = useStore();
+  const unlinked = state.mode === 'live' && (state.deals || []).some((d) => !d.companyId && (d.clientId || String(d.name || '').trim()));
+  const ready = !missing.some((m) => m.endsWith('#columns'));
+  useEffect(() => {
+    if (!unlinked || !ready) return undefined;
+    const t = setTimeout(() => actions.linkCrm(), 1500); // after the first load settles
+    return () => clearTimeout(t);
+  }, [unlinked, ready, actions]);
+  return null;
 }
 
 export default function App() {
@@ -90,6 +105,7 @@ export default function App() {
               {access.isAdmin && <DatabaseNotice />}
               {access.role === 'staff' && <TimesheetPrompt />}
               <Page route={route} sub={sub} />
+              {access.role === 'superadmin' && <CrmLinker />}
             </div>
           </main>
           <div ref={dock} className="pointer-events-none absolute inset-x-0 bottom-0 px-4 pb-4 md:px-8">

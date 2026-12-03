@@ -1495,4 +1495,9 @@ version that uses it. The `google` Edge Function (§9) gains the route `outreach
   (`<table>#columns` in `missing`) and the store refuse what needs them (`crmReady()`: prospects, contacts at no
   company, a deal's company, contacts, close date and lost reason); admins see the notice naming 0018. Run 0018, reload,
   then run 0019.
+- **The backfill runs in the app** (owner, 2026-12-03: "do everything automatically"): once 0018's columns are there, the
+  SuperAdmin's Cortex links every deal with no company (`linkDealsToCompanies()` in `src/lib/companies.js`, the store's
+  `linkCrm`, run by `CrmLinker` in `App.jsx`, live mode only), the same rules as 0019's SQL, and does it again for deals
+  added since (Outreach's automation adds them with no company). 0019 is then only needed for its trigger (Closed won on a
+  prospect gets the contract to-do); running it does no harm.
 - **Tests**: `scripts/test-db.mjs` §130–133; `scripts/test-sync.mjs` *crm (0018, §31)*.

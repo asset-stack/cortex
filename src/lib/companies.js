@@ -89,3 +89,46 @@ export function sortRows(rows, get, dir = 'asc') {
 export function cleanDomain(v) {
   return lower(v).trim().replace(/^[a-z]+:\/\//, '').replace(/^www\./, '').replace(/[/?#].*$/, '').slice(0, 253);
 }
+
+/**
+ * Links every deal with no company to one, in `state` (0019's backfill, done by the app since 2026-12-03): a deal made a
+ * client gets that client and Closed won; another gets the company of the same name (case and spaces ignored), else a new
+ * prospect (a lead in Opportunities, an opportunity after it; the furthest deal decides), one per organisation; a deal
+ * that came from an outreach contact gets that person as its contact, added once to its company. Safe to run again:
+ * only deals with no company change. `newId()` makes ids; `me` owns what has no owner. → how many deals it linked
+ */
+export function linkDealsToCompanies(state, { newId, me = state.me } = {}) {
+  const norm = (v) => String(v ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const open = (state.deals || []).filter((d) => !d.companyId && (d.clientId || norm(d.name)));
+  if (!open.length) return 0;
+  const early = (d) => !d.stage || d.stage === 'Opportunities';
+  open.forEach((dl) => {
+    if (dl.clientId) { dl.companyId = dl.clientId; dl.stage = WON; return; }
+    let company = (state.clients || []).find((c) => norm(c.name) === norm(dl.name));
+    if (!company) {
+      const same = open.filter((x) => !x.clientId && norm(x.name) === norm(dl.name));
+      const lead = same.find((x) => !early(x)) || dl;
+      company = {
+        id: newId(), name: String(dl.name).trim().replace(/\s+/g, ' '), group: '', status: '', priority: '', next: '', sector: lead.sector || '',
+        contact: lead.contact || '', team: lead.contact ? [lead.contact] : [], lastContact: '', demo: '', demoUrl: '', platformUrl: '',
+        avatar: '', abn: '', billingAddress: '', source: lead.source || '', lifecycle: same.every(early) ? 'lead' : 'opportunity',
+        domain: '', phone: '', city: '', contacts: [], contracts: [], notes: [], tasks: [], invoices: [], access: [], plans: [], usage: [],
+      };
+      (state.clients ||= []).push(company);
+    }
+    dl.companyId = company.id;
+    const from = (state.contacts || []).find((x) => x.id === dl.contactId);
+    if (!from || !(norm(from.name) || norm(from.email))) return;
+    company.contacts ||= [];
+    let person = company.contacts.find((x) => (norm(from.email) ? norm(x.email) === norm(from.email) : norm(x.name) === norm(from.name)));
+    if (!person) {
+      person = {
+        id: newId(), name: String(from.name ?? '').trim(), role: '', email: norm(from.email), phone: '', billing: false,
+        owner: from.owner || dl.contact || me || '', leadStatus: 'Open deal', createdAt: new Date().toISOString(),
+      };
+      company.contacts.push(person);
+    }
+    dl.contactIds = [...new Set([...(dl.contactIds || []), person.id])];
+  });
+  return open.length;
+}

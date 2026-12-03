@@ -21,7 +21,7 @@ import { acceptedValues, boardValues, itemRef, newTaskValues, nextValues, todoFo
 import { canAddEntry, canChangeEntry, carryDealEntriesLocal, cleanEntry, dropDealEntriesLocal } from '@/lib/crm';
 import { cleanListText, listOf, placeLine } from '@/lib/myList';
 import {
-  LEAD_STATUSES, LIFECYCLES, PROSPECT, canAddCompany, canEditCompany, cleanDomain, findCompany, isProspect,
+  LEAD_STATUSES, LIFECYCLES, PROSPECT, canAddCompany, canEditCompany, cleanDomain, findCompany, isProspect, linkDealsToCompanies,
 } from '@/lib/companies';
 import { categoryOf } from '@/lib/timesheet';
 import { cleanTool } from '@/lib/tools';
@@ -992,6 +992,12 @@ function createActions(mutate, mode) {
     }),
     // ── Companies and Contacts (0018, src/lib/companies.js): prospects follow Pipeline access too ──
 
+    // Every deal with no company gets one (and its outreach contact), as 0019 would: the SuperAdmin's app does it once 0018
+    // has run, and again for deals added since (Outreach's automation adds them with no company). → how many, or false
+    linkCrm: () => mutate((d) => {
+      if (!crmReady() || !isSuperadmin(d)) return false;
+      return linkDealsToCompanies(d, { newId: uid }) || false;
+    }),
     // A company: a prospect (lead / opportunity) with Pipeline or Clients edit, a customer with Clients edit. → id
     addCompany: (fields = {}) => mutate((d) => {
       const lifecycle = Object.hasOwn(LIFECYCLES, fields.lifecycle) ? fields.lifecycle : 'opportunity';

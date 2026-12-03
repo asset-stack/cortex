@@ -100,8 +100,9 @@ reminders out of sight); check it with `select to_regclass('public.my_list');`, 
 with no company yet, a deal's company, contacts and close date; `docs/PHASE2.md` §31). Its release copes without it (the new
 fields stay off and admins see a notice naming the file), so run it whenever you can, then reload; check it with
 `select count(*) from information_schema.columns where table_name = 'deals' and column_name = 'company_id';`, which gives 1.
-Then, once 0018 has run, `0019_crm_backfill.sql` (every existing deal gets its company and the outreach contact
-it came from; Closed won on a prospect gets the contract to-do; `docs/PHASE2.md` §31). Check it with
+Once 0018 has run, the SuperAdmin's Cortex links every existing deal to its company and outreach contact by
+itself. `0019_crm_backfill.sql` is optional: it does the same in SQL and adds the trigger that gives Closed won on a
+prospect its contract to-do (`docs/PHASE2.md` §31). Check it with
 `select count(*) from public.deals where company_id is null;`, which gives 0 (or only deals with no name).
 0014 then has nothing left to do: a project that hasn't run it can skip it (running it
 after 0016 would bring the automatic row back).
