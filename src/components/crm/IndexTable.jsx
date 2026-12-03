@@ -1,7 +1,8 @@
 // A HubSpot-style index (docs/PHASE2.md §31): view tabs, search, filters, a table with sortable columns you can show
 // and hide, row selection with bulk actions, and pages of 50. Used by Contacts, Companies and the Pipeline's table.
 import { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Columns3, Download, SlidersHorizontal } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Columns3, Download, PanelRight, SlidersHorizontal } from 'lucide-react';
+import Peek from '@/components/crm/Peek';
 import { Popover, SearchField } from '@/components/ui';
 import { search, sortRows } from '@/lib/companies';
 import { toCsv } from '@/lib/csv';
@@ -44,8 +45,9 @@ function exportCsv(rows, columns, noun) {
  * views: [{ id, label, filter (row → bool) }], the tabs above the table.
  * filters: [{ id, label, options: [{ value, label }], test (row, value) → bool }], selects next to the search.
  * bulk: (selectedRows, clear) → buttons shown while rows are selected.
+ * peek: 'contact' | 'company' | 'deal', a Preview button on each row that opens the record in a side panel (§37).
  */
-export default function IndexTable({ rows, columns, views = [], filters = [], textOf, searchLabel = 'Search', noun = 'records', bulk, empty, memory }) {
+export default function IndexTable({ rows, columns, views = [], filters = [], textOf, searchLabel = 'Search', noun = 'records', bulk, empty, memory, peek }) {
   const [view, setView] = useRemembered(memory, 'view', views[0]?.id || '');
   const [q, setQ] = useRemembered(memory, 'q', '');
   const [chosen, setChosen] = useRemembered(memory, 'filters', {}); // filter id → value
@@ -56,6 +58,7 @@ export default function IndexTable({ rows, columns, views = [], filters = [], te
   const [page, setPage] = useState(0);
   const [colAnchor, setColAnchor] = useState(null);
   const [colsOpen, setColsOpen] = useState(false);
+  const [peekId, setPeekId] = useState('');
 
   const list = useMemo(() => {
     const v = views.find((x) => x.id === view);
@@ -66,6 +69,7 @@ export default function IndexTable({ rows, columns, views = [], filters = [], te
     return col ? sortRows(out, col.get, sort.dir) : out;
   }, [rows, views, view, filters, chosen, q, textOf, columns, sort]);
 
+  const peekIds = useMemo(() => list.map((r) => r.id), [list]);
   const pages = Math.max(1, Math.ceil(list.length / PAGE));
   const at = Math.min(page, pages - 1);
   const pageRows = list.slice(at * PAGE, at * PAGE + PAGE);
@@ -161,14 +165,26 @@ export default function IndexTable({ rows, columns, views = [], filters = [], te
           </thead>
           <tbody>
             {pageRows.map((r) => (
-              <tr key={r.id} className={cn('border-t rowline hover:bg-white/5', selected.has(r.id) && 'bg-white/10')}>
+              <tr key={r.id} className={cn('group border-t rowline hover:bg-white/5', (selected.has(r.id) || peekId === r.id) && 'bg-white/10')}>
                 {bulk && (
                   <td className="p-3">
                     <input type="checkbox" aria-label="Select row" checked={selected.has(r.id)}
                       onChange={() => setSelected((s) => { const n = new Set(s); if (n.has(r.id)) n.delete(r.id); else n.add(r.id); return n; })} />
                   </td>
                 )}
-                {visible.map((c, i) => <td key={c.id} className={cn('p-3 align-middle', i === 0 && 'font-semibold')}>{c.render(r)}</td>)}
+                {visible.map((c, i) => (
+                  <td key={c.id} className={cn('p-3 align-middle', i === 0 && 'font-semibold')}>
+                    {i === 0 && peek ? (
+                      <div className="flex items-center justify-between gap-2">
+                        {c.render(r)}
+                        <button type="button" onClick={() => setPeekId(r.id)} aria-label={`Preview ${c.text ? c.text(r) : c.get?.(r) || ''}`.trim()} title="Preview"
+                          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full chip px-2.5 text-[12px] font-semibold md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100">
+                          <PanelRight className="h-3.5 w-3.5" aria-hidden="true" /><span className="max-md:sr-only">Preview</span>
+                        </button>
+                      </div>
+                    ) : c.render(r)}
+                  </td>
+                ))}
               </tr>
             ))}
             {!pageRows.length && (
@@ -177,6 +193,7 @@ export default function IndexTable({ rows, columns, views = [], filters = [], te
           </tbody>
         </table>
       </div>
+      {peek && <Peek kind={peek} id={peekId} ids={peekIds} onMove={(id) => { setPeekId(id); setPage(Math.floor(peekIds.indexOf(id) / PAGE)); }} onClose={() => setPeekId('')} />}
       <div className="mt-3 flex items-center justify-between gap-2 text-[13px] dim">
         <span className="tnum">{list.length} {noun}</span>
         {pages > 1 && (

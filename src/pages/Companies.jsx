@@ -118,7 +118,7 @@ function CompanyIndex() {
         </div>
       )}
       <div className="mt-6">
-        <IndexTable memory="companies" rows={rows} columns={columns} views={views} filters={filters} noun="companies" searchLabel="Search name, domain, industry or city"
+        <IndexTable peek="company" memory="companies" rows={rows} columns={columns} views={views} filters={filters} noun="companies" searchLabel="Search name, domain, industry or city"
           textOf={(r) => [r.name, r.domain, r.sector, r.city, r.phone].join(' ')} bulk={bulk} />
       </div>
       {reviewing && <Duplicates groups={dupes} onClose={() => setReviewing(false)} />}

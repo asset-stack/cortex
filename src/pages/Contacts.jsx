@@ -111,7 +111,7 @@ function ContactIndex() {
         </div>
       </div>
       <div className="mt-6">
-        <IndexTable memory="contacts" rows={rows} columns={columns} views={views} filters={filters} noun="contacts" searchLabel="Search name, email, company or phone"
+        <IndexTable peek="contact" memory="contacts" rows={rows} columns={columns} views={views} filters={filters} noun="contacts" searchLabel="Search name, email, company or phone"
           textOf={(r) => [r.name, r.email, r.phone, r.role, r.company?.name].join(' ')} bulk={bulk} />
       </div>
       <CreateContact open={adding} onClose={() => setAdding(false)} onCreated={(id) => { window.location.hash = `/contacts/${encodeURIComponent(id)}`; }} />

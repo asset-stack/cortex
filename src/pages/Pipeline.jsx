@@ -147,7 +147,7 @@ function PipelineIndex() {
       </div>
       {view === 'forecast' ? <Forecast deals={shown} /> : view === 'table' ? (
         <div className="mt-2">
-          <IndexTable memory="deals" rows={shown} columns={columns} noun="deals" searchLabel="Search deals or companies"
+          <IndexTable peek="deal" memory="deals" rows={shown} columns={columns} noun="deals" searchLabel="Search deals or companies"
             views={[{ id: 'all', label: 'All deals' }, { id: 'open', label: 'Open', filter: isOpen }, { id: 'won', label: 'Closed won', filter: (d) => dealStage(d) === WON }, { id: 'lost', label: 'Closed lost', filter: (d) => dealStage(d) === LOST }]}
             filters={[
               { id: 'stage', label: 'Stage', options: ALL_STAGES.map((s) => ({ value: s, label: s })), test: (d, v) => dealStage(d) === v },
