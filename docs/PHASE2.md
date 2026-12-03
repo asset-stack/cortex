@@ -1454,3 +1454,23 @@ version that uses it. The `google` Edge Function (§9) gains the route `outreach
   and tasks reused by name), owner Josh, Type Industry, each event's website as its first update.
 - **Tests**: `scripts/test-sync.mjs` §30 (the columns and where they show; the Deal column in the drawer; the demo's
   Events board shows them, its Posting schedule doesn't).
+
+## 31. 0018: a HubSpot-style CRM — Companies, Contacts and Deals
+
+- **Why** (owner, 2026-12-03): Pipeline, contacts and clients should work like HubSpot, in Cortex's own look: one
+  Companies object for prospects and customers (Customer is a lifecycle stage; a customer's invoices, contracts and usage
+  are tabs of its record), Contacts that belong to a company, Deals linked to a company and its contacts, index tables
+  with search, filters and columns, three-panel record pages, and Closed won / Closed lost after Proposal sent.
+- **Companies are `clients`**: `lifecycle` (`lead | opportunity | customer | former`; every row before 0018 is a
+  customer), `domain`, `phone`, `city`. Invoices, contracts, usage and billing keep their `client_id`.
+- **Contacts are `client_contacts`**: `client_id` may be empty (no company yet); new `owner_id`, `lead_status`,
+  `created_at`. Billing contacts are still the ones marked Billing.
+- **Deals**: `company_id` (the deal's company, any lifecycle), `contact_ids` (its contacts), `close_date`, `lost_reason`.
+  `client_id` keeps its meaning (won and made that client), so 0012's Make client triggers are unchanged.
+- **Access** (RLS ⇄ `companyLevel()` in `src/lib/crm.js`): customers follow Clients access; a prospect follows Clients
+  access or Pipeline's (Pipeline view reads it, Pipeline edit adds, changes and deletes it, its contacts and its notes),
+  and only Clients edit makes one a customer. A contact follows its company's; one with no company, either module's.
+  `public.crm_prospect()`, `crm_view_company()`, `crm_edit_company()`.
+- **Order**: run 0018 before the release that uses it (the release saves the new columns); the app live before it works
+  with it.
+- **Tests**: `scripts/test-db.mjs` §130–131.

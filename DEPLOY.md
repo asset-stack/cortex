@@ -96,7 +96,11 @@ check it with the same query, now one row `Demos`, and
 its own Prepare to-do; run it **before** publishing its release, and publish straight after the check (the app live
 before it copes with it; the new app without it opens, hides My list and tells admins to run it, but keeps unticked
 reminders out of sight); check it with `select to_regclass('public.my_list');`, which gives `my_list`;
-`docs/PHASE2.md` §27). 0014 then has nothing left to do: a project that hasn't run it can skip it (running it
+`docs/PHASE2.md` §27). Then `0018_crm_objects.sql` (Companies, Contacts and Deals linked like HubSpot: a lifecycle on every company, contacts
+with no company yet, a deal's company, contacts and close date; `docs/PHASE2.md` §31). Run it **before** its release is
+published (that release saves the new columns; the app live before it works with it); check it with
+`select count(*) from information_schema.columns where table_name = 'deals' and column_name = 'company_id';`, which gives 1.
+0014 then has nothing left to do: a project that hasn't run it can skip it (running it
 after 0016 would bring the automatic row back).
 
 **0013 must run before the release that needs it is published.** It adds a column (`source`) to `deals` and

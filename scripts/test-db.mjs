@@ -45,6 +45,7 @@ const migration14 = await readFile(new URL('supabase/migrations/0014_deal_demo_r
 const migration15 = await readFile(new URL('supabase/migrations/0015_deal_tasks_board.sql', root), 'utf8');
 const migration16 = await readFile(new URL('supabase/migrations/0016_pipeline_demos.sql', root), 'utf8');
 const migration17 = await readFile(new URL('supabase/migrations/0017_my_list.sql', root), 'utf8');
+const migration18 = await readFile(new URL('supabase/migrations/0018_crm_objects.sql', root), 'utf8');
 const setupAdmins = await readFile(new URL('supabase/setup-admins.sql', root), 'utf8');
 
 // The parts of a Supabase project the migration relies on. auth.uid() / auth.jwt() read the same
@@ -6556,6 +6557,95 @@ async function editorRunCheck() {
   await b.dbx.close();
 }
 
+// ── 0018: Companies, Contacts and Deals (HubSpot-style CRM) ───────────────────────────────────────────────────────────
+
+async function phase18(ctx) {
+  const { alice, boss, hello } = ctx;
+  // 130. Runs on top of 0017, whole, again and statement by statement; its done row last; never mentions module_level;
+  // every existing company is a customer.
+  const run = async () => db.exec(migration18).then(
+    (r) => ({ error: null, done: r.at(-1)?.rows?.[0]?.done ?? null }),
+    async (e) => { await db.exec('rollback').catch(() => {}); return { error: e.message, done: null }; });
+  await as(null);
+  const first = await run();
+  const second = await run();
+  await as(null);
+  const splitErrors = await runSplit(db, migration18, { continueOnError: true });
+  const body = migration18.replace(/--.*$/gm, '').trim();
+  const meta = {
+    notCustomer: (await one("select count(*)::int as n from clients where lifecycle <> 'customer'")).n,
+    contactNullable: (await one("select is_nullable from information_schema.columns where table_schema = 'public' and table_name = 'client_contacts' and column_name = 'client_id'")).is_nullable,
+    dealCols: (await rows("select column_name from information_schema.columns where table_schema = 'public' and table_name = 'deals' and column_name in ('company_id', 'contact_ids', 'close_date', 'lost_reason') order by 1")).map((r) => r.column_name).join(','),
+    badLifecycle: await error("insert into clients (name, lifecycle) values ('Example Bad', 'nope')"),
+  };
+  check('130. 0018 runs on top of 0017, re-runs whole and statement by statement, never mentions module_level, ends with its done row; '
+    + 'existing companies are customers; a contact may have no company; deals gain company, contacts, close date and lost reason',
+    first.error === null && second.error === null && !splitErrors.length && first.done === 'Cortex 0018 applied'
+      && /commit;\s*select 'Cortex 0018 applied' as done;$/i.test(body) && !migration18.includes('module_level')
+      && meta.notCustomer === 0 && meta.contactNullable === 'YES' && meta.dealCols === 'close_date,company_id,contact_ids,lost_reason'
+      && typeof meta.badLifecycle === 'string',
+    { first, second, splitErrors, meta });
+  if (first.error) return null;
+
+  // 131. Pipeline edit (Clients view): adds, changes and deletes prospects, their contacts and their notes; can't make
+  // one a customer or touch a customer; a contact with no company is fine. Pipeline view (Clients none) reads prospects
+  // and their contacts, never customers'. Clients edit makes a prospect a customer.
+  await as(null);
+  const customer = (await one("insert into clients (name) values ('Example Customer') returning id")).id;
+  const custContact = (await one("insert into client_contacts (client_id, name) values ($1, 'Example Billing') returning id", [customer])).id;
+  const saved = await rows("select user_id, module, level from module_access where user_id = $1 and module in ('pipeline', 'clients')", [alice]);
+  const setAccess = async (pipeline, clients) => {
+    await as(null);
+    await db.query("delete from module_access where user_id = $1 and module in ('pipeline', 'clients')", [alice]);
+    await db.query("insert into module_access (user_id, module, level) values ($1, 'pipeline', $2), ($1, 'clients', $3)", [alice, pipeline, clients]);
+  };
+  const res = {};
+  await setAccess('edit', 'view');
+  await as(alice);
+  const prospect = (await one("insert into clients (name, lifecycle) values ('Example Prospect', 'opportunity') returning id")).id;
+  res.addsProspect = Boolean(prospect);
+  res.addsCustomer = await db.query("insert into clients (name, lifecycle) values ('Example Sneaky', 'customer')").then(() => true, () => false);
+  res.changesProspect = (await db.query("update clients set city = 'Perth' where id = $1", [prospect])).affectedRows || 0;
+  res.makesCustomer = await db.query("update clients set lifecycle = 'customer' where id = $1", [prospect]).then((r) => r.affectedRows || 0, () => 0);
+  res.changesCustomer = (await db.query("update clients set city = 'Perth' where id = $1", [customer])).affectedRows || 0;
+  const pc = await db.query("insert into client_contacts (client_id, name) values ($1, 'Example Prospect Person') returning id", [prospect]).then((r) => r.rows[0].id, () => null);
+  res.addsProspectContact = Boolean(pc);
+  res.addsLooseContact = await db.query("insert into client_contacts (name) values ('Example Loose')").then(() => true, () => false);
+  res.addsCustomerContact = await db.query("insert into client_contacts (client_id, name) values ($1, 'Nope')", [customer]).then(() => true, () => false);
+  res.movesToCustomer = await db.query('update client_contacts set client_id = $1 where id = $2', [customer, pc]).then((r) => r.affectedRows || 0, () => 0);
+  res.changesCustomerContact = (await db.query("update client_contacts set phone = '1' where id = $1", [custContact])).affectedRows || 0;
+  res.notesProspect = await db.query("insert into crm_entries (client_id, kind, body) values ($1, 'note', 'Example note')", [prospect]).then(() => true, () => false);
+  const deal = (await one("insert into deals (name, company_id, contact_ids, close_date, stage) values ('Example Deal', $1, $2, '2027-01-31', 'Closed lost') returning id", [prospect, [pc]])).id;
+  res.dealLinked = (await one('select company_id, contact_ids from deals where id = $1', [deal])).company_id === prospect;
+  await setAccess('view', 'none');
+  await as(alice);
+  res.viewSees = {
+    prospects: (await rows('select id from clients where id = any($1)', [[prospect, customer]])).map((r) => r.id).join(',') === prospect,
+    contacts: (await rows('select id from client_contacts where id = any($1)', [[pc, custContact]])).map((r) => r.id).join(',') === pc,
+    writes: (await db.query("update clients set city = 'x' where id = $1", [prospect])).affectedRows || 0,
+  };
+  await as(boss);
+  res.clientsEditMakesCustomer = (await db.query("update clients set lifecycle = 'customer' where id = $1", [prospect])).affectedRows || 0;
+  await setAccess('edit', 'view');
+  await as(alice);
+  res.afterCustomer = (await db.query("update clients set city = 'x' where id = $1", [prospect])).affectedRows || 0;
+  await as(null);
+  await db.query("delete from module_access where user_id = $1 and module in ('pipeline', 'clients')", [alice]);
+  for (const a of saved) await db.query('insert into module_access (user_id, module, level) values ($1, $2, $3)', [a.user_id, a.module, a.level]);
+  await db.query('delete from deals where id = $1', [deal]);
+  await db.query("delete from client_contacts where name in ('Example Loose')");
+  await db.query('delete from clients where id = any($1)', [[prospect, customer]]);
+  res.contactsGo = (await one('select count(*)::int as n from client_contacts where id = any($1)', [[pc, custContact]])).n;
+  check('131. Pipeline edit adds, changes and deletes prospects, their contacts and notes, and contacts with no company, but never makes one a '
+    + 'customer or touches a customer; Pipeline view reads prospects and their contacts only; Clients edit makes a customer',
+    stable(res) === stable({ addsProspect: true, addsCustomer: false, changesProspect: 1, makesCustomer: 0, changesCustomer: 0,
+      addsProspectContact: true, addsLooseContact: true, addsCustomerContact: false, movesToCustomer: 0, changesCustomerContact: 0,
+      notesProspect: true, dealLinked: true, viewSees: { prospects: true, contacts: true, writes: 0 }, clientsEditMakesCustomer: 1,
+      afterCustomer: 0, contactsGo: 0 }), res);
+  void hello;
+  return ctx;
+}
+
 // An unexpected exception (e.g. a policy now raising where a check expected 0 rows) is a failure too.
 try {
   const ctx = await main();
@@ -6575,7 +6665,8 @@ try {
   const ctx15 = ctx14 && await phase15(ctx14);
   const ctx16 = ctx15 && await phase16(ctx15);
   const ctx17 = ctx16 && await phase17(ctx16);
-  if (ctx17) await syncWriteCheck(ctx17);
+  const ctx18 = ctx17 && await phase18(ctx17);
+  if (ctx18) await syncWriteCheck(ctx18);
   if (ctx6) await editorRunCheck();
 } catch (e) {
   check('the run finished without an unexpected error', false, e.message);
