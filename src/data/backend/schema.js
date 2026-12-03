@@ -63,10 +63,14 @@ const COLUMNS = {
     id: 'id', name: t, group_name: t, status: t, priority: t, next_step: t, sector: t, contact_id: 'fk', team: 'uuids',
     last_contact: 'date', demo: t, demo_url: t, platform_url: t, avatar: t, abn: t, billing_address: t, position: 'int',
     source: t, // the Lead (0013): '' | 'lyco' | 'assetstack'
+    // A company's lifecycle (0018): 'lead' | 'opportunity' (prospects) | 'customer' | 'former'; its website, phone and city.
+    lifecycle: t, domain: t, phone: t, city: t,
   },
   deals: {
     id: 'id', name: t, sector: t, priority: t, stage: t, next_step: t, value: 'num', owner_id: 'fk', client_id: 'fk', contact_id: 'fk',
     position: 'int', source: t, // the Lead (0013), as on clients
+    // The deal's company (any lifecycle), its contacts, close date and why it was lost (0018).
+    company_id: 'fk', contact_ids: 'uuids', close_date: 'date', lost_reason: t,
   },
   client_notes: { id: 'id', client_id: 'id', user_id: 'fk', text: t, created_at: 'ts' },
   client_tasks: { id: 'id', client_id: 'id', position: 'int', text: t, done: 'bool' },
@@ -82,7 +86,11 @@ const COLUMNS = {
   invoice_lines: { id: 'id', invoice_id: 'id', position: 'int', description: t, qty: t, rate: t },
   client_access: { id: 'id', client_id: 'id', position: 'int', name: t, email: t, role: t },
   client_usage: { id: 'id', client_id: 'id', month: 'date', assets: 'int', sites: 'int', seats: 'int', credits: 'num', notes: t },
-  client_contacts: { id: 'id', client_id: 'id', position: 'int', name: t, role: t, email: t, phone: t, billing: 'bool' },
+  // Contacts (0018: client_id may be empty, a contact at no company yet; its owner, lead status and when it was added).
+  client_contacts: {
+    id: 'id', client_id: 'fk', position: 'int', name: t, role: t, email: t, phone: t, billing: 'bool', owner_id: 'fk', lead_status: t,
+    created_at: 'ts',
+  },
   client_contracts: {
     id: 'id', client_id: 'id', position: 'int', status: t, title: t, doc_id: t, doc_url: t, start_date: 'date', end_date: 'date',
     annual_fee: 'num', payment_terms: t, user_limit: t, platform: t, customisations: t, mobile_app: t, governing_law: t,
@@ -157,7 +165,7 @@ export const TABLES = [
   { name: 'subtasks', key: byId, parent: ['items', 'item_id'] },
   { name: 'clients', key: byId },
   { name: 'contacts', key: byId, setNull: { owner_id: 'profiles' } }, // before deals (deals.contact_id)
-  { name: 'deals', key: byId, setNull: { client_id: 'clients', contact_id: 'contacts' } },
+  { name: 'deals', key: byId, setNull: { client_id: 'clients', contact_id: 'contacts', company_id: 'clients' } },
   { name: 'client_notes', key: byId, parent: ['clients', 'client_id'] },
   // After deals and clients. A client deleted takes its entries (on delete cascade; the store drops them too); a deal
   // deleted takes the ones that never reached a client and leaves the others off it (0012's trigger, then set null).
@@ -169,7 +177,8 @@ export const TABLES = [
   { name: 'invoice_lines', key: byId, parent: ['invoices', 'invoice_id'] },
   { name: 'client_access', key: byId, parent: ['clients', 'client_id'] },
   { name: 'client_usage', key: byId, parent: ['clients', 'client_id'] },
-  { name: 'client_contacts', key: byId, parent: ['clients', 'client_id'] },
+  // A contact with no company (client_id null, state.looseContacts) has no parent to wait for (optional).
+  { name: 'client_contacts', key: byId, parent: ['clients', 'client_id'], optional: true, setNull: { owner_id: 'profiles' } },
   {
     name: 'client_contracts', key: byId, parent: ['clients', 'client_id'],
     setNull: { created_by: 'profiles', sent_by: 'profiles' },
@@ -216,6 +225,16 @@ export const stable = (v) => JSON.stringify(v, (_, x) => (
     ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]]))
     : x
 ));
+
+// A contact (client_contacts) as a row and back. client_id: its company's id, or null for one at no company yet.
+const personRow = (x, clientId, i) => ({
+  id: x.id, client_id: clientId, position: i, name: x.name, role: x.role, email: x.email, phone: x.phone, billing: x.billing,
+  owner_id: x.owner, lead_status: x.leadStatus, created_at: x.createdAt,
+});
+const personOf = (x) => ({
+  id: x.id, name: x.name, role: x.role, email: x.email, phone: x.phone, billing: x.billing, owner: x.owner_id ?? '',
+  leadStatus: x.lead_status ?? '', createdAt: x.created_at ?? '',
+});
 
 export function flatten(state) {
   const rows = Object.fromEntries(TABLES.map((x) => [x.name, new Map()]));
@@ -279,11 +298,10 @@ export function flatten(state) {
       id: c.id, name: c.name, group_name: c.group, status: c.status, priority: c.priority, next_step: c.next, sector: c.sector,
       contact_id: c.contact, team: c.team, last_contact: c.lastContact, demo: c.demo, demo_url: c.demoUrl, platform_url: c.platformUrl,
       avatar: c.avatar, abn: c.abn, billing_address: c.billingAddress, position: fromEnd(state.clients, ci), source: c.source,
+      lifecycle: c.lifecycle || 'customer', domain: c.domain, phone: c.phone, city: c.city,
     });
     // A client's own people (client.contacts) — not the outreach contacts (state.contacts).
-    (c.contacts || []).forEach((x, i) => put('client_contacts', {
-      id: x.id, client_id: c.id, position: i, name: x.name, role: x.role, email: x.email, phone: x.phone, billing: x.billing,
-    }));
+    (c.contacts || []).forEach((x, i) => put('client_contacts', personRow(x, c.id, i)));
     (c.contracts || []).forEach((k, i) => put('client_contracts', {
       id: k.id, client_id: c.id, position: fromEnd(c.contracts, i), status: k.status, title: k.title, doc_id: k.docId,
       doc_url: k.docUrl, start_date: k.startDate, end_date: k.endDate, annual_fee: k.annualFee, payment_terms: k.paymentTerms,
@@ -311,9 +329,13 @@ export function flatten(state) {
     }));
   });
 
+  // Contacts at no company yet (0018).
+  (state.looseContacts || []).forEach((x, i) => put('client_contacts', personRow(x, null, i)));
+
   (state.deals || []).forEach((d, i) => put('deals', {
     id: d.id, name: d.name, sector: d.sector, priority: d.priority, stage: d.stage, next_step: d.next, value: d.value,
     owner_id: d.contact, client_id: d.clientId, contact_id: d.contactId, position: i, source: d.source,
+    company_id: d.companyId, contact_ids: d.contactIds, close_date: d.closeDate, lost_reason: d.lostReason,
   }));
 
   (state.contacts || []).forEach((c, i) => put('contacts', {
@@ -456,9 +478,8 @@ export function assemble(rowsByTable, { me } = {}) {
     id: c.id, name: c.name, group: c.group_name, status: c.status, priority: c.priority, next: c.next_step, sector: c.sector,
     contact: c.contact_id ?? '', team: [...c.team], lastContact: c.last_contact ?? '', demo: c.demo, demoUrl: c.demo_url,
     platformUrl: c.platform_url, avatar: c.avatar, abn: c.abn, billingAddress: c.billing_address, source: c.source,
-    contacts: kids(people, c.id, byPos).map((x) => ({
-      id: x.id, name: x.name, role: x.role, email: x.email, phone: x.phone, billing: x.billing,
-    })),
+    lifecycle: c.lifecycle || 'customer', domain: c.domain ?? '', phone: c.phone ?? '', city: c.city ?? '',
+    contacts: kids(people, c.id, byPos).map(personOf),
     contracts: kids(contracts, c.id, byPosDesc).map((k) => ({
       id: k.id, status: k.status, title: k.title, docId: k.doc_id, docUrl: k.doc_url, startDate: k.start_date ?? '',
       endDate: k.end_date ?? '', annualFee: k.annual_fee, paymentTerms: k.payment_terms, userLimit: k.user_limit,
@@ -508,8 +529,10 @@ export function assemble(rowsByTable, { me } = {}) {
       id: d.id, name: d.name, sector: d.sector, value: d.value, priority: d.priority, stage: d.stage,
       contact: d.owner_id ?? '', next: d.next_step, contactId: d.contact_id ?? '', source: d.source,
       ...(d.client_id ? { clientId: d.client_id } : {}),
+      companyId: d.company_id ?? '', contactIds: [...(d.contact_ids || [])], closeDate: d.close_date ?? '', lostReason: d.lost_reason ?? '',
     })),
     clients,
+    looseContacts: all('client_contacts').filter((x) => !x.client_id).sort(byPos).map(personOf),
     contacts: all('contacts').sort(byPosDesc).map((c) => ({
       id: c.id, name: c.name, org: c.org, email: c.email, stage: c.stage, status: c.status, last: c.last_at ?? '', owner: c.owner_id ?? '',
     })),
@@ -598,10 +621,11 @@ export function assemble(rowsByTable, { me } = {}) {
 function reachable(rows) {
   const ok = {};
   const has = (table, key) => (ok[table] ? ok[table].has(key) : Boolean(rows[table]?.has(key)));
-  TABLES.forEach(({ name, parent, inState }) => {
+  TABLES.forEach(({ name, parent, inState, optional }) => {
     if ((!parent && !inState) || !rows[name]) return;
     ok[name] = new Set([...rows[name]]
-      .filter(([, r]) => (!inState || inState(r)) && (!parent || has(parent[0], String(r[parent[1]]))))
+      .filter(([, r]) => (!inState || inState(r))
+        && (!parent || (optional && r[parent[1]] == null) || has(parent[0], String(r[parent[1]]))))
       .map(([k]) => k));
   });
   return has;

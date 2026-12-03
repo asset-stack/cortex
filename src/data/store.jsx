@@ -5,7 +5,7 @@
 // can't do it; RLS is the real enforcement.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createSeed, demoMeetings, migrate } from './seed';
-import { BOARD_SCHEMAS, DEAL_STAGES, cleanDealPatch, hasDates, isDealTasks, isLead, leadOf, withPeople } from './boards';
+import { ALL_STAGES, BOARD_SCHEMAS, WON, cleanDealPatch, hasDates, isDealTasks, isLead, leadOf, withPeople } from './boards';
 import { LIVE, supabase } from '@/data/backend/client';
 import { TABLES, assemble, diff, flatten, normalizeRow, stable } from '@/data/backend/schema';
 import { createSync } from '@/data/backend/sync';
@@ -20,6 +20,9 @@ import { TEAM_TIMEZONE, browserTimezone, daysBetween, invoiceTotals, localYmd, p
 import { acceptedValues, boardValues, itemRef, newTaskValues, nextValues, todoForItem, todoItemId } from '@/lib/work';
 import { canAddEntry, canChangeEntry, carryDealEntriesLocal, cleanEntry, dropDealEntriesLocal } from '@/lib/crm';
 import { cleanListText, listOf, placeLine } from '@/lib/myList';
+import {
+  LEAD_STATUSES, LIFECYCLES, PROSPECT, canAddCompany, canEditCompany, cleanDomain, findCompany, isProspect,
+} from '@/lib/companies';
 import { categoryOf } from '@/lib/timesheet';
 import { cleanTool } from '@/lib/tools';
 import { cleanCalendarEvent } from '@/lib/calendar';
@@ -73,6 +76,8 @@ const lowerTrim = (v) => textOf(v).trim().toLowerCase();
 const cleanPerson = (x = {}, id = uid()) => ({
   id, name: textOf(x.name).trim(), role: textOf(x.role).trim(), email: lowerTrim(x.email), phone: textOf(x.phone).trim(),
   billing: Boolean(x.billing),
+  // 0018: the contact's owner (a teammate's id or ''), lead status and when it was added.
+  owner: textOf(x.owner), leadStatus: Object.hasOwn(LEAD_STATUSES, x.leadStatus) ? x.leadStatus : '', createdAt: x.createdAt || nowIso(),
 });
 
 // A contract's Key Details as typed (the Doc is filled from these). Dates must be real days, or empty.
@@ -180,7 +185,10 @@ const newContact = (d, r) => ({
 
 const newDeal = (r) => {
   const { clientId: _clientId, ...rest } = r;
-  return { sector: '', value: 0, priority: 'P2', stage: 'Opportunities', contact: '', next: '', contactId: '', ...rest, source: leadOf(rest), id: uid() };
+  return {
+    sector: '', value: 0, priority: 'P2', stage: 'Opportunities', contact: '', next: '', contactId: '', companyId: '', contactIds: [],
+    closeDate: '', lostReason: '', ...rest, source: leadOf(rest), id: uid(),
+  };
 };
 
 
@@ -800,9 +808,10 @@ function createActions(mutate, mode) {
       d.deals.push(x);
       return x.id;
     }),
+    // Any stage but Closed won (winDeal: it makes a customer). A won deal stays won.
     moveDeal: (dealId, stage) => editing('pipeline', (d) => {
       const x = d.deals.find((v) => v.id === dealId);
-      if (!x || !DEAL_STAGES.includes(stage)) return false;
+      if (!x || x.clientId || !ALL_STAGES.includes(stage) || stage === WON) return false;
       x.stage = stage;
       return true;
     }),
@@ -811,7 +820,14 @@ function createActions(mutate, mode) {
     updateDeal: (dealId, patch = {}) => editing('pipeline', (d) => {
       const x = d.deals.find((v) => v.id === dealId);
       const clean = x && cleanDealPatch(patch, d.users.map((u) => u.id));
-      if (!x || !Object.keys(clean).length) return false;
+      if (!x || x.clientId && 'stage' in clean) return false; // a won deal stays won
+      // 0018: its company (one the viewer has, or none) and contacts (ones they have).
+      if ('companyId' in patch && !x.clientId) clean.companyId = findCompany(d, patch.companyId) ? patch.companyId : '';
+      if ('contactIds' in patch) {
+        const known = new Set([...d.clients.flatMap((c) => (c.contacts || []).map((p) => p.id)), ...(d.looseContacts || []).map((p) => p.id)]);
+        clean.contactIds = [...new Set((patch.contactIds || []).filter((id) => known.has(id)))];
+      }
+      if (!Object.keys(clean).length) return false;
       Object.assign(x, clean);
       return true;
     }),
@@ -823,12 +839,28 @@ function createActions(mutate, mode) {
     }),
     // Needs edit access to the pipeline and to clients. → client id
     // Once: a deal already made a client (by a teammate meanwhile) is refused.
+    // Closed won (0018): the deal's company becomes a customer (Onboarding) and the deal its client's; a deal with no
+    // company yet makes one (the organisation's existing company or client by name, else a new one), as Make client did.
     convertDeal: (dealId) => mutate((d) => {
       const deal = d.deals.find((v) => v.id === dealId);
       if (!deal || deal.clientId || !canEdit(d, 'pipeline') || !canEdit(d, 'clients')) return false;
+      deal.stage = WON;
+      if (!deal.closeDate) deal.closeDate = localYmd();
+      const company = findCompany(d, deal.companyId);
+      if (company) {
+        const wasProspect = isProspect(company);
+        if (wasProspect) Object.assign(company, { lifecycle: 'customer', status: 'Onboarding', group: 'Onboarding' });
+        if (!leadOf(company)) company.source = leadOf(deal);
+        deal.clientId = company.id;
+        if (wasProspect && !mode.live) clientCreatedLocal(d, company.id); // live: 0019's client_contract_todo_won trigger
+        if (!mode.live) carryDealEntriesLocal(d, deal.id, company.id); // live: 0012's crm_carry_to_client trigger
+        return company.id;
+      }
       const existing = d.clients.find((c) => normName(c.name) === normName(deal.name));
       if (existing) {
         deal.clientId = existing.id;
+        deal.companyId = existing.id;
+        if (isProspect(existing)) Object.assign(existing, { lifecycle: 'customer', status: 'Onboarding', group: 'Onboarding' });
         if (!leadOf(existing)) existing.source = leadOf(deal); // the deal's Lead, unless the client has one
         if (!mode.live) carryDealEntriesLocal(d, deal.id, existing.id); // live: 0012's crm_carry_to_client trigger
         return existing.id;
@@ -844,6 +876,7 @@ function createActions(mutate, mode) {
       });
       d.clients.unshift(client);
       deal.clientId = client.id;
+      deal.companyId = client.id;
       if (!mode.live) {
         clientCreatedLocal(d, client.id); // live: the client_contract_todo trigger
         carryDealEntriesLocal(d, deal.id, client.id); // live: 0012's crm_carry_to_client trigger
@@ -952,6 +985,97 @@ function createActions(mutate, mode) {
       c.contacts = c.contacts.filter((p) => p.id !== personId);
       return true;
     }),
+    // ── Companies and Contacts (0018, src/lib/companies.js): prospects follow Pipeline access too ──
+
+    // A company: a prospect (lead / opportunity) with Pipeline or Clients edit, a customer with Clients edit. → id
+    addCompany: (fields = {}) => mutate((d) => {
+      const lifecycle = Object.hasOwn(LIFECYCLES, fields.lifecycle) ? fields.lifecycle : 'opportunity';
+      const name = textOf(fields.name).trim();
+      if (!name || !canAddCompany(d, lifecycle)) return false;
+      const prospect = PROSPECT.includes(lifecycle);
+      const c = newClient(d, {
+        name, sector: textOf(fields.sector).trim(), lastContact: '', source: fields.source,
+        contact: userExists(d, fields.owner) ? fields.owner : d.me,
+        ...(prospect ? { status: '', group: '', priority: '' } : {}),
+      });
+      Object.assign(c, { lifecycle, domain: cleanDomain(fields.domain), phone: textOf(fields.phone).trim(), city: textOf(fields.city).trim() });
+      d.clients.unshift(c);
+      if (!prospect && !mode.live) clientCreatedLocal(d, c.id); // live: the client_contract_todo trigger
+      return c.id;
+    }),
+    // Name, sector, website, phone, city, owner, Lead and lifecycle. Making a prospect a customer needs Clients edit.
+    updateCompany: (companyId, patch = {}) => mutate((d) => {
+      const c = findCompany(d, companyId);
+      if (!c || !canEditCompany(d, c)) return false;
+      const out = {};
+      if ('name' in patch && textOf(patch.name).trim()) out.name = textOf(patch.name).trim();
+      ['sector', 'phone', 'city'].forEach((k) => { if (k in patch) out[k] = textOf(patch[k]).trim(); });
+      if ('domain' in patch) out.domain = cleanDomain(patch.domain);
+      if ('owner' in patch) out.contact = userExists(d, patch.owner) ? patch.owner : '';
+      if ('source' in patch && (patch.source === '' || isLead(patch.source))) out.source = patch.source;
+      if ('lifecycle' in patch && Object.hasOwn(LIFECYCLES, patch.lifecycle) && patch.lifecycle !== c.lifecycle) {
+        if (!PROSPECT.includes(patch.lifecycle) && !canEdit(d, 'clients')) return false;
+        if (PROSPECT.includes(patch.lifecycle) && !isProspect(c) && !canEdit(d, 'clients')) return false;
+        out.lifecycle = patch.lifecycle;
+        if (isProspect(c) && !PROSPECT.includes(patch.lifecycle) && !c.status) Object.assign(out, { status: 'Onboarding', group: 'Onboarding' });
+      }
+      if (!Object.keys(out).length) return false;
+      Object.assign(c, out);
+      return true;
+    }),
+    // Only a prospect (a customer keeps its invoices and contracts). Its contacts stay, at no company; its deals keep
+    // their own name.
+    removeCompany: (companyId) => mutate((d) => {
+      const c = findCompany(d, companyId);
+      if (!c || !isProspect(c) || !canEditCompany(d, c)) return false;
+      d.looseContacts = [...(d.looseContacts || []), ...(c.contacts || [])];
+      d.deals.forEach((x) => { if (x.companyId === c.id) x.companyId = ''; });
+      d.clients = d.clients.filter((x) => x.id !== c.id);
+      if (!mode.live) d.crmEntries = (d.crmEntries || []).filter((e) => e.clientId !== c.id || e.dealId);
+      return true;
+    }),
+    // A contact at a company (`companyId`) or none. Its company's access (none: either module). → id
+    addPerson: (fields = {}) => mutate((d) => {
+      const company = findCompany(d, fields.companyId);
+      if (fields.companyId && !company) return false;
+      if (!canEditCompany(d, company)) return false;
+      const x = cleanPerson({ owner: d.me, ...fields, owner: userExists(d, fields.owner) ? fields.owner : d.me });
+      if (!x.name && !x.email) return false;
+      if (company) company.contacts.push(x);
+      else (d.looseContacts ||= []).push(x);
+      return x.id;
+    }),
+    // Its fields, and `companyId` to move it (both companies' access).
+    updatePerson: (personId, patch = {}) => mutate((d) => {
+      const from = d.clients.find((c) => (c.contacts || []).some((p) => p.id === personId)) || null;
+      const list = from ? from.contacts : (d.looseContacts || []);
+      const x = list.find((p) => p.id === personId);
+      if (!x || !canEditCompany(d, from)) return false;
+      const { companyId, ...rest } = patch;
+      if ('owner' in rest && !userExists(d, rest.owner)) rest.owner = '';
+      const next = cleanPerson({ ...x, ...rest }, x.id);
+      if (companyId !== undefined && companyId !== (from?.id || '')) {
+        const to = findCompany(d, companyId);
+        if ((companyId && !to) || !canEditCompany(d, to)) return false;
+        if (from) from.contacts = from.contacts.filter((p) => p.id !== personId);
+        else d.looseContacts = d.looseContacts.filter((p) => p.id !== personId);
+        if (to) to.contacts.push(next);
+        else (d.looseContacts ||= []).push(next);
+        return true;
+      }
+      Object.assign(x, next);
+      return true;
+    }),
+    removePerson: (personId) => mutate((d) => {
+      const from = d.clients.find((c) => (c.contacts || []).some((p) => p.id === personId)) || null;
+      if (!from && !(d.looseContacts || []).some((p) => p.id === personId)) return false;
+      if (!canEditCompany(d, from)) return false;
+      if (from) from.contacts = from.contacts.filter((p) => p.id !== personId);
+      else d.looseContacts = d.looseContacts.filter((p) => p.id !== personId);
+      d.deals.forEach((x) => { if ((x.contactIds || []).includes(personId)) x.contactIds = x.contactIds.filter((id) => id !== personId); });
+      return true;
+    }),
+
     updateClient: (clientId, patch) => editing('clients', (d) => {
       const c = findClient(d, clientId);
       if (!c) return false;

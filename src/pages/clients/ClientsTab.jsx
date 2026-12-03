@@ -22,6 +22,7 @@ import ContractTab from './ContractTab';
 import ImportUsage from './ImportUsage';
 import { InvoiceEditor } from './invoice';
 import { Labelled, NumField, STATUS_TEXT, Switch, moneyField, owedTotals, safeUrl } from './shared';
+import { isCustomer } from '@/lib/companies';
 
 const TABS = [
   { id: 'overview', label: 'Overview', icon: Info },
@@ -443,7 +444,8 @@ export default function ClientsTab({ adding, onCloseAdd }) {
   const [lead, setLead] = useState(''); // the Lead filter: '' (all) | 'lyco' | 'assetstack'
 
   // The Lead filter narrows the clients and their counts; money (Owed, Invoices) stays the whole business.
-  const pool = useMemo(() => state.clients.filter((c) => !lead || leadOf(c) === lead), [state.clients, lead]);
+  // Customers only (0018, §31): prospects are Companies, in the CRM.
+  const pool = useMemo(() => state.clients.filter((c) => isCustomer(c) && (!lead || leadOf(c) === lead)), [state.clients, lead]);
   const clients = useMemo(() => pool.filter((c) => !q || searchText(c).includes(q.trim().toLowerCase())), [pool, q]);
   const totals = owedTotals(state.clients, access.isAdmin ? state.payments : []); // staff never see money in
   const recent = state.clients.flatMap((c) => c.invoices.map((i) => ({ ...i, client: c })))
@@ -550,3 +552,15 @@ export default function ClientsTab({ adding, onCloseAdd }) {
     </div>
   );
 }
+
+/** One of a customer's sections, for its company record (0018, §31): Invoices, Billing, Contract, Usage or Access. */
+export function ClientSection({ c, tab }) {
+  const editable = useAccess().canEdit('clients');
+  if (tab === 'invoices') return <Invoices c={c} editable={editable} />;
+  if (tab === 'billing') return <Billing c={c} editable={editable} />;
+  if (tab === 'contract') return <ContractTab c={c} />;
+  if (tab === 'usage') return <Usage c={c} editable={editable} />;
+  if (tab === 'access') return <Access c={c} editable={editable} />;
+  return null;
+}
+export const CLIENT_SECTIONS = TABS.filter((t) => t.id !== 'overview');

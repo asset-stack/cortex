@@ -1,0 +1,158 @@
+// A HubSpot-style index (docs/PHASE2.md §31): view tabs, search, filters, a table with sortable columns you can show
+// and hide, row selection with bulk actions, and pages of 50. Used by Contacts, Companies and the Pipeline's table.
+import { useMemo, useState } from 'react';
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Columns3, SlidersHorizontal } from 'lucide-react';
+import { Popover, SearchField } from '@/components/ui';
+import { search, sortRows } from '@/lib/companies';
+import { cn } from '@/lib/cn';
+
+const PAGE = 50;
+
+/**
+ * columns: [{ id, label, get (row → sort value), render (row → cell), hidden (off until chosen), fixed (always on),
+ *   width }]; the first column is the record's name and opens it.
+ * views: [{ id, label, filter (row → bool) }], the tabs above the table.
+ * filters: [{ id, label, options: [{ value, label }], test (row, value) → bool }], selects next to the search.
+ * bulk: (selectedRows, clear) → buttons shown while rows are selected.
+ */
+export default function IndexTable({ rows, columns, views = [], filters = [], textOf, searchLabel = 'Search', noun = 'records', bulk, empty }) {
+  const [view, setView] = useState(views[0]?.id || '');
+  const [q, setQ] = useState('');
+  const [chosen, setChosen] = useState({}); // filter id → value
+  const [sort, setSort] = useState({ id: '', dir: 'asc' });
+  const [shown, setShown] = useState(() => new Set(columns.filter((c) => !c.hidden).map((c) => c.id)));
+  const [selected, setSelected] = useState(() => new Set());
+  const [page, setPage] = useState(0);
+  const [colAnchor, setColAnchor] = useState(null);
+  const [colsOpen, setColsOpen] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
+
+  const list = useMemo(() => {
+    const v = views.find((x) => x.id === view);
+    let out = v?.filter ? rows.filter(v.filter) : rows;
+    filters.forEach((f) => { if (chosen[f.id]) out = out.filter((r) => f.test(r, chosen[f.id])); });
+    out = search(out, q, textOf);
+    const col = columns.find((c) => c.id === sort.id);
+    return col ? sortRows(out, col.get, sort.dir) : out;
+  }, [rows, views, view, filters, chosen, q, textOf, columns, sort]);
+
+  const pages = Math.max(1, Math.ceil(list.length / PAGE));
+  const at = Math.min(page, pages - 1);
+  const pageRows = list.slice(at * PAGE, at * PAGE + PAGE);
+  const visible = columns.filter((c) => c.fixed || shown.has(c.id));
+  const picked = list.filter((r) => selected.has(r.id));
+  const allOnPage = pageRows.length > 0 && pageRows.every((r) => selected.has(r.id));
+  const reset = () => { setPage(0); setSelected(new Set()); };
+  const toggleSort = (id) => setSort((s) => (s.id !== id ? { id, dir: 'asc' } : s.dir === 'asc' ? { id, dir: 'desc' } : { id: '', dir: 'asc' }));
+  const activeFilters = Object.values(chosen).filter(Boolean).length;
+
+  return (
+    <div>
+      {views.length > 1 && (
+        <div role="tablist" aria-label="Views" className="flex flex-wrap gap-1 border-b border-white/15">
+          {views.map((v) => (
+            <button key={v.id} type="button" role="tab" aria-selected={v.id === view} onClick={() => { setView(v.id); reset(); }}
+              className={cn('-mb-px rounded-t-xl border-b-2 px-3.5 py-2 text-[13.5px] font-semibold', v.id === view ? 'border-white text-white' : 'border-transparent dim hover:text-white')}>
+              {v.label}<span className="ml-1.5 dimmer tnum">{(v.filter ? rows.filter(v.filter) : rows).length}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <SearchField value={q} onChange={(v) => { setQ(v); reset(); }} placeholder={searchLabel} />
+        {filters.length > 0 && (
+          <button type="button" onClick={() => setShowFilters((x) => !x)} aria-expanded={showFilters}
+            className={cn('inline-flex h-10 items-center gap-1.5 rounded-full px-4 text-[13px] font-semibold', activeFilters ? 'chip-on' : 'chip')}>
+            <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />Filters{activeFilters ? ` (${activeFilters})` : ''}
+          </button>
+        )}
+        <button type="button" ref={setColAnchor} onClick={() => setColsOpen((o) => !o)} aria-expanded={colsOpen}
+          className="inline-flex h-10 items-center gap-1.5 rounded-full chip px-4 text-[13px] font-semibold">
+          <Columns3 className="h-4 w-4" aria-hidden="true" />Edit columns
+        </button>
+        <Popover anchor={colAnchor} open={colsOpen} onClose={() => setColsOpen(false)} width={230} align="right">
+          <div className="p-2">
+            <div className="px-2 pb-1 text-[12px] dimmer">Columns</div>
+            {columns.filter((c) => !c.fixed).map((c) => (
+              <label key={c.id} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-white/10">
+                <input type="checkbox" checked={shown.has(c.id)} onChange={() => setShown((s) => { const n = new Set(s); if (n.has(c.id)) n.delete(c.id); else n.add(c.id); return n; })} />
+                {c.label}
+              </label>
+            ))}
+          </div>
+        </Popover>
+      </div>
+      {showFilters && filters.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {filters.map((f) => (
+            <select key={f.id} className={cn('field !w-auto !rounded-full !py-1.5 text-[13px]', chosen[f.id] && '!border-white/60')} aria-label={f.label}
+              value={chosen[f.id] || ''} onChange={(e) => { setChosen((c) => ({ ...c, [f.id]: e.target.value })); reset(); }}>
+              <option value="">{f.label}: any</option>
+              {f.options.map((o) => <option key={o.value} value={o.value}>{f.label}: {o.label}</option>)}
+            </select>
+          ))}
+          {activeFilters > 0 && <button type="button" onClick={() => { setChosen({}); reset(); }} className="rounded-full px-3 h-8 text-[13px] font-semibold hover:bg-white/10">Clear all</button>}
+        </div>
+      )}
+
+      {picked.length > 0 && bulk && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-2xl chip px-3 py-2 text-[13px]">
+          <span className="font-semibold">{picked.length} selected</span>
+          {bulk(picked, () => setSelected(new Set()))}
+          <button type="button" onClick={() => setSelected(new Set())} className="ml-auto rounded-full px-3 h-8 font-semibold hover:bg-white/10">Deselect</button>
+        </div>
+      )}
+
+      <div className="mt-3 overflow-x-auto scroll-thin rounded-[22px] glass">
+        <table className="w-full text-[13.5px]" style={{ minWidth: Math.max(640, visible.length * 150) }}>
+          <thead>
+            <tr className="text-left text-[12px] dimmer">
+              {bulk && (
+                <th className="w-10 p-3">
+                  <input type="checkbox" aria-label="Select all on this page" checked={allOnPage}
+                    onChange={() => setSelected((s) => { const n = new Set(s); pageRows.forEach((r) => (allOnPage ? n.delete(r.id) : n.add(r.id))); return n; })} />
+                </th>
+              )}
+              {visible.map((c) => (
+                <th key={c.id} className="p-3 font-semibold whitespace-nowrap" style={c.width ? { width: c.width } : undefined}
+                  aria-sort={sort.id === c.id ? (sort.dir === 'asc' ? 'ascending' : 'descending') : undefined}>
+                  {c.get ? (
+                    <button type="button" onClick={() => toggleSort(c.id)} className="inline-flex items-center gap-1 uppercase tracking-wide hover:text-white">
+                      {c.label}{sort.id === c.id && (sort.dir === 'asc' ? <ArrowUp className="h-3.5 w-3.5" /> : <ArrowDown className="h-3.5 w-3.5" />)}
+                    </button>
+                  ) : <span className="uppercase tracking-wide">{c.label}</span>}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {pageRows.map((r) => (
+              <tr key={r.id} className={cn('border-t rowline hover:bg-white/5', selected.has(r.id) && 'bg-white/10')}>
+                {bulk && (
+                  <td className="p-3">
+                    <input type="checkbox" aria-label="Select row" checked={selected.has(r.id)}
+                      onChange={() => setSelected((s) => { const n = new Set(s); if (n.has(r.id)) n.delete(r.id); else n.add(r.id); return n; })} />
+                  </td>
+                )}
+                {visible.map((c, i) => <td key={c.id} className={cn('p-3 align-middle', i === 0 && 'font-semibold')}>{c.render(r)}</td>)}
+              </tr>
+            ))}
+            {!pageRows.length && (
+              <tr><td colSpan={visible.length + (bulk ? 1 : 0)} className="p-8 text-center dimmer">{rows.length ? `No ${noun} match.` : empty || `No ${noun} yet.`}</td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      <div className="mt-3 flex items-center justify-between gap-2 text-[13px] dim">
+        <span className="tnum">{list.length} {noun}</span>
+        {pages > 1 && (
+          <span className="flex items-center gap-1">
+            <button type="button" disabled={at === 0} onClick={() => setPage(at - 1)} aria-label="Previous page" className="grid h-8 w-8 place-items-center rounded-full hover:bg-white/10 disabled:opacity-40"><ChevronLeft className="h-4 w-4" /></button>
+            <span className="tnum">{at + 1} / {pages}</span>
+            <button type="button" disabled={at >= pages - 1} onClick={() => setPage(at + 1)} aria-label="Next page" className="grid h-8 w-8 place-items-center rounded-full hover:bg-white/10 disabled:opacity-40"><ChevronRight className="h-4 w-4" /></button>
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -284,6 +284,7 @@ await check('flatten: DB column shapes', () => {
   assert.deepEqual(rows.deals.get('d-2'), {
     id: 'd-2', name: 'Client one', sector: 'Utilities', priority: 'P1', stage: 'Won', next_step: '', value: 1500,
     owner_id: null, client_id: 'c-1', contact_id: null, position: 1, source: '',
+    company_id: null, contact_ids: [], close_date: null, lost_reason: '',
   });
   assert.equal(rows.deals.get('d-1').source, 'lyco');
   assert.equal(rows.clients.get('c-1').source, 'assetstack', 'the Lead (0013)');
@@ -310,7 +311,7 @@ await check('assemble: order and state fields', () => {
   const back = assemble(flatten(s), { me: U1 });
   assert.deepEqual(Object.keys(back).sort(), ['approvals', 'boards', 'channels', 'clients', 'contacts', 'deals', 'emails', 'lastRead',
     'messages', 'org', 'sequences', 'users', 'moduleAccess', 'routines', 'todos', 'timeEntries', 'payments', 'bankStatements',
-    'expenses', 'subscriptions', 'tools', 'mailboxes', 'outreachNotes', 'outreachSheet', 'calendarEvents', 'crmEntries', 'myList'].sort());
+    'expenses', 'subscriptions', 'tools', 'mailboxes', 'outreachNotes', 'outreachSheet', 'calendarEvents', 'crmEntries', 'myList', 'looseContacts'].sort());
   assert.deepEqual(back.crmEntries, s.crmEntries, 'CRM entries newest first, every field back');
   assert.deepEqual(back.myList, s.myList, 'My list in its order, every field back');
   assert.deepEqual(back.boards.map((b) => b.id), ['b-ana', 'b-ben', 'b-web', 'b-gen', 'b-post', 'b-events']);
@@ -338,11 +339,15 @@ await check('assemble: order and state fields', () => {
   ['boards', 'contacts', 'emails', 'sequences', 'approvals', 'messages', 'moduleAccess', 'routines', 'todos', 'timeEntries', 'payments',
     'bankStatements', 'expenses', 'subscriptions', 'tools', 'mailboxes', 'outreachNotes', 'outreachSheet']
     .forEach((k) => assert.deepEqual(back[k], s[k], k));
-  assert.deepEqual(back.clients[1], s.clients[1]);
+  // 0018: a company with no lifecycle (every one before it) is a customer, with no website, phone or city.
+  assert.deepEqual(back.clients[1], { lifecycle: 'customer', domain: '', phone: '', city: '', ...s.clients[1] });
   assert.deepEqual(back.clients[0].plans, s.clients[0].plans);
   assert.deepEqual(back.clients[0].usage, s.clients[0].usage); // newest month first
   assert.deepEqual(back.clients[0].invoices.map(({ lines: _l, ...inv }) => inv), s.clients[0].invoices.map(({ lines: _l, ...inv }) => inv));
-  assert.deepEqual(back.deals, s.deals.map((d) => ({ ...d, value: Number(String(d.value).replace(/,/g, '')) })));
+  // 0018: no company, contacts, close date or lost reason yet.
+  assert.deepEqual(back.deals, s.deals.map((d) => ({
+    companyId: '', contactIds: [], closeDate: '', lostReason: '', ...d, value: Number(String(d.value).replace(/,/g, '')),
+  })));
 });
 
 await check('profiles: time zones round trip; a blank or missing one is Sydney (0003)', () => {
@@ -481,6 +486,7 @@ await check('flatten: client contacts, contracts, platform, credits and sentTo (
   assert.ok(!('key_contact' in rows.clients.get('c-1')) && !('email' in rows.clients.get('c-1')), 'legacy columns are no longer synced');
   assert.deepEqual(rows.client_contacts.get('pc-2'), {
     id: 'pc-2', client_id: 'c-1', position: 1, name: 'Accounts', role: 'Finance', email: 'accounts@example.com', phone: '', billing: true,
+    owner_id: null, lead_status: '', created_at: null,
   });
   assert.equal(rows.client_contacts.get('pc-1').position, 0);
   // Contracts are added at the top, like invoices: positions count from the end.
@@ -3011,13 +3017,75 @@ await check('pipeline: stages Opportunities → Contacted → First meetings →
   assert.deepEqual(data.DEAL_PRIORITIES, ['P1', 'P2', 'P3']);
   assert.deepEqual(['Opportunities', 'Contacted', 'First meetings', 'Demos', 'Proposal sent', 'Won', '', 'Lost', 'Proposal Sent', undefined]
     .map((stage) => data.dealStage({ stage })),
-  ['Opportunities', 'Contacted', 'First meetings', 'Demos', 'Proposal sent', 'Proposal sent', 'Opportunities', 'Opportunities', 'Opportunities',
+  // 0018 (§31): the old Won reads as Closed won, as does a deal made a client (Make client) whatever its stage.
+  ['Opportunities', 'Contacted', 'First meetings', 'Demos', 'Proposal sent', 'Closed won', 'Opportunities', 'Opportunities', 'Opportunities',
     'Opportunities']);
   assert.equal(data.dealStage(null), 'Opportunities');
+  assert.deepEqual(data.ALL_STAGES, [...data.DEAL_STAGES, 'Closed won', 'Closed lost']);
+  assert.equal(data.dealStage({ stage: 'Proposal sent', clientId: 'c-1' }), 'Closed won');
+  assert.equal(data.dealStage({ stage: 'Closed lost' }), 'Closed lost');
+  assert.equal(data.cleanDealPatch({ stage: 'Closed won' }).stage, undefined, 'Closed won only through winning (Clients edit)');
+  assert.deepEqual(data.cleanDealPatch({ stage: 'Closed lost', closeDate: '2027-01-31', lostReason: ' Budget ' }),
+    { stage: 'Closed lost', closeDate: '2027-01-31', lostReason: 'Budget' });
+  assert.equal(data.cleanDealPatch({ closeDate: 'soon' }).closeDate, '');
   // 0008 makes the same moves in the database: Won → Demos, the booking rule from Opportunities or Contacted.
   const sql8 = readFileSync(new URL('0008_pipeline_stages.sql', migrationsDir), 'utf8');
   assert.match(sql8, /update public\.deals set stage = 'Demos' where stage = 'Won';/);
   assert.match(sql8, /v_stage in \('Opportunities', 'Contacted'\)/);
+});
+
+await check('crm (0018, §31): company access mirrors the policies; contacts, deals and the demo backfill', async () => {
+  const crm = await import('../src/lib/companies.js');
+  const seedLib = await import('../src/data/seed.js');
+  const prospect = { id: 'c-p', lifecycle: 'opportunity', contacts: [] };
+  const customer = { id: 'c-c', lifecycle: 'customer', contacts: [] };
+  const legacy = { id: 'c-l', contacts: [] }; // before 0018: a customer
+  const st = (pipeline, clients) => ({
+    me: 'stu', users: [person('stu', 'staff'), person('al', 'admin')],
+    moduleAccess: [{ userId: 'stu', module: 'pipeline', level: pipeline }, { userId: 'stu', module: 'clients', level: clients }],
+  });
+  // Pipeline edit + Clients view: edits prospects and contacts at no company, reads customers.
+  const a = st('edit', 'view');
+  assert.deepEqual([prospect, customer, legacy, null].map((c) => crm.companyLevel(a, c)), ['edit', 'view', 'view', 'edit']);
+  assert.deepEqual(['lead', 'opportunity', 'customer', 'former'].map((l) => crm.canAddCompany(a, l)), [true, true, false, false]);
+  // Pipeline view + Clients none: reads prospects only.
+  const b = st('view', 'none');
+  assert.deepEqual([prospect, customer, null].map((c) => crm.companyLevel(b, c)), ['view', 'none', 'view']);
+  assert.equal(crm.seesCrm(b), true);
+  assert.equal(crm.seesCrm(st('none', 'none')), false);
+  // Admins edit everything.
+  assert.deepEqual([prospect, customer].map((c) => crm.companyLevel({ ...a, me: 'al' }, c)), ['edit', 'edit']);
+  assert.equal(crm.lifecycleOf(legacy), 'customer');
+  assert.deepEqual([prospect, customer, legacy].map(crm.isProspect), [true, false, false]);
+  // The same rule as 0018's SQL: Pipeline only for lead and opportunity.
+  const sql18 = readFileSync(new URL('0018_crm_objects.sql', migrationsDir), 'utf8');
+  assert.match(sql18, /lifecycle in \('lead', 'opportunity'\) and public\.can_edit\('pipeline'\)/);
+  assert.deepEqual(crm.PROSPECT, ['lead', 'opportunity']);
+  // Contacts and deals.
+  const s = {
+    clients: [{ ...prospect, name: 'Example Prospect', contacts: [{ id: 'p-1', name: 'Pat' }] }, { ...customer, name: 'Example Customer' }],
+    looseContacts: [{ id: 'p-2', name: 'Lou' }],
+    deals: [{ id: 'd-1', name: 'Deal', companyId: 'c-p', contactIds: ['p-1'], stage: 'Demos', value: 1000 },
+      { id: 'd-2', name: 'Old', clientId: 'c-c', stage: 'Proposal sent', value: 500 }],
+  };
+  assert.deepEqual(crm.allContacts(s).map((x) => [x.id, x.companyId]), [['p-1', 'c-p'], ['p-2', '']]);
+  assert.deepEqual(crm.dealsOfCompany(s, 'c-c').map((d) => d.id), ['d-2'], 'a deal made a client before 0018 is its company\'s');
+  assert.deepEqual(crm.dealsOfContact(s, 'p-1').map((d) => d.id), ['d-1']);
+  assert.equal(crm.dealOrg(s, s.deals[0]), 'Example Prospect');
+  assert.deepEqual(s.deals.map(crm.isOpen), [true, false]);
+  assert.equal(crm.weighted(s.deals[0]), 600);
+  assert.equal(crm.cleanDomain('https://www.Example.com/about?x'), 'example.com');
+  assert.deepEqual(crm.sortRows([{ v: 'b' }, { v: '' }, { v: 'A' }], (r) => r.v).map((r) => r.v), ['A', 'b', '']);
+  assert.deepEqual(crm.search([{ t: 'Riverbend Water' }, { t: 'Coastal Rail' }], 'water river', (r) => r.t).map((r) => r.t), ['Riverbend Water']);
+  // The demo: every open deal has a company (a customer of the same name, else a new prospect) and its outreach contact.
+  const demo = seedLib.createSeed();
+  assert.ok(demo.deals.every((d) => d.companyId && demo.clients.some((c) => c.id === d.companyId)), 'every demo deal has its company');
+  assert.ok(demo.clients.filter(crm.isProspect).length >= 4, 'prospects for the open deals');
+  const riverbend = demo.clients.find((c) => c.name === 'Riverbend Water');
+  assert.equal(riverbend.lifecycle, 'lead');
+  assert.deepEqual(demo.deals.find((d) => d.name === 'Riverbend Water').contactIds, [riverbend.contacts[0].id]);
+  assert.equal(demo.looseContacts.length, 2);
+  assert.deepEqual(seedLib.migrate(structuredClone(demo)), demo, 'migrate() runs it once');
 });
 
 await check('pipeline: Work in Progress has a row per client with Details (text), Status and Contact (people), no dates', async () => {
@@ -3346,7 +3414,7 @@ if (migrate) {
     old.clients[0].invoices.forEach((inv) => { delete inv.sentTo; });
     const m = migrate(old);
     const c = m.clients[0];
-    assert.deepEqual(c.contacts.map(({ id: _id, ...x }) => x), [{ name: 'Dale Example', role: '', email: 'dale@example.com', phone: '', billing: true }]);
+    assert.deepEqual(c.contacts.map(({ id: _id, ...x }) => x), [{ name: 'Dale Example', role: '', email: 'dale@example.com', phone: '', billing: true, owner: 'dale', leadStatus: '', createdAt: '' }]);
     assert.ok(!('keyContact' in c) && !('email' in c));
     assert.deepEqual([c.platformUrl, c.contracts, c.usage[0].credits, c.invoices[0].sentTo], ['', [], 0, '']);
     assert.deepEqual(migrate(structuredClone(m)), m, 'running it again changes nothing');

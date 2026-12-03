@@ -7,6 +7,7 @@ import { KpiRow, Modal } from '@/components/ui';
 import { compactMoney, gstIncluded, localYmd, money2, monthLabel, parseAmount, shortDate } from '@/lib/format';
 import { cn } from '@/lib/cn';
 import { FILE_INPUT, FileLink, Labelled, MODAL_FORM } from './shared';
+import { isCustomer } from '@/lib/companies';
 
 const sum = (list, k) => Math.round(list.reduce((t, x) => t + (Number(x[k]) || 0) * 100, 0)) / 100;
 
@@ -64,7 +65,7 @@ function ExpenseForm({ onDone }) {
       <Labelled label="Client">
         <select className="field" value={f.clientId} onChange={set('clientId')}>
           <option value="">None</option>
-          {state.clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          {state.clients.filter(isCustomer).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
       </Labelled>
       <Labelled label="Receipt"><input type="file" accept="image/*,application/pdf" className={FILE_INPUT} onChange={(e) => setFile(e.target.files?.[0] || null)} /></Labelled>

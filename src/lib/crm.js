@@ -3,6 +3,7 @@
 // entries of the deal it came from. Next steps are board tasks (items.values.deal / client, src/lib/work.js). Pure, with
 // relative imports, so scripts/test-sync.mjs runs it in Node; the access rules are 0012's, mirrored.
 import { canEdit, canView, isAdmin } from './access.js';
+import { canEditCompany, canViewCompany, findCompany } from './companies.js';
 import { localYmd, safeUrl } from './format.js';
 
 export const ENTRY_KINDS = ['note', 'meeting', 'link'];
@@ -19,10 +20,18 @@ const ymd = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v ?? '')) ? String(v) : ''
 /** Who reads an entry (0012 crm_select): an active teammate with Clients view for a client's, Pipeline view for a
  *  deal's. */
 export const canReadEntry = (state, e, userId = state?.me) => Boolean(e) && isActive(state, userId)
-  && ((Boolean(e.clientId) && canView(state, 'clients', userId)) || (Boolean(e.dealId) && canView(state, 'pipeline', userId)));
-/** Who adds one (crm_insert): a client's with Clients edit; a deal's (not a client yet) with Pipeline edit. */
+  && ((Boolean(e.clientId) && companyRule(state, e.clientId, canViewCompany, canView(state, 'clients', userId), userId))
+    || (Boolean(e.dealId) && canView(state, 'pipeline', userId)));
+/** Who adds one (crm_insert): a company's with its access (0018: Clients edit, or Pipeline edit for a prospect); a deal's
+ *  (not a client yet) with Pipeline edit. */
 export const canAddEntry = (state, { clientId = '', dealId = '' } = {}, userId = state?.me) => isActive(state, userId)
-  && Boolean(clientId || dealId) && (clientId ? canEdit(state, 'clients', userId) : canEdit(state, 'pipeline', userId));
+  && Boolean(clientId || dealId)
+  && (clientId ? companyRule(state, clientId, canEditCompany, canEdit(state, 'clients', userId), userId) : canEdit(state, 'pipeline', userId));
+// A company's rule (crm_view_company / crm_edit_company), or the Clients rule for one not in state.
+const companyRule = (state, id, rule, fallback, userId) => {
+  const c = findCompany(state, id);
+  return c ? rule(state, c, userId) : fallback;
+};
 /** Who changes or removes one (crm_update / crm_delete): as adding, and its author or an admin. */
 export const canChangeEntry = (state, e, userId = state?.me) => Boolean(e) && canAddEntry(state, e, userId)
   && (e.user === userId || isAdmin(state, userId));
@@ -59,6 +68,8 @@ export function cleanEntry(fields = {}) {
 
 /** The deals a client came from (Make client; a second deal for the same organisation joins the same client). */
 export const dealsOfClient = (state, clientId) => (clientId ? (state?.deals || []).filter((d) => d.clientId === clientId) : []);
+// A company's deals (0018: linked by company_id, or made it a client), whose entries show on its timeline too.
+const companyDeals = (state, clientId) => (state?.deals || []).filter((d) => d.clientId === clientId || d.companyId === clientId);
 
 // The entries on a deal, or on a client (its own and its deals': those reach it in the database at Make client, and
 // may not have come back yet), each once.
@@ -66,7 +77,7 @@ function entriesOf(state, { dealId = '', clientId = '' }) {
   const all = state?.crmEntries || [];
   if (dealId) return all.filter((e) => e.dealId === dealId);
   if (!clientId) return [];
-  const deals = new Set(dealsOfClient(state, clientId).map((d) => d.id));
+  const deals = new Set(companyDeals(state, clientId).map((d) => d.id));
   return all.filter((e) => e.clientId === clientId || deals.has(e.dealId));
 }
 // Newest first: a meeting by the day it happened, anything else by the day (here) it was added; then the latest added.

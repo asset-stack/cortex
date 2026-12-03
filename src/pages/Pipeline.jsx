@@ -1,290 +1,350 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowRight, Link2, Pencil } from 'lucide-react';
-import { useStore } from '@/data/store';
-import { DEAL_PRIORITIES, DEAL_STAGES, LEADS, dealStage, leadOf } from '@/data/boards';
+// Pipeline (docs/PHASE2.md §14, §21, §31): HubSpot's deals. A board with a column per stage (each with its count, total
+// and weighted amount) through Closed won and Closed lost, or a table; a deal's record at #/pipeline/<id>, with its
+// company and contacts. Closed won makes the deal's company a customer (Pipeline and Clients edit, as Make client did).
+import { useCallback, useMemo, useState } from 'react';
+import { Building2, CalendarDays, Columns3, List, StickyNote, Trophy, XCircle } from 'lucide-react';
+import { useStore, useUsers } from '@/data/store';
+import { ALL_STAGES, DEAL_PRIORITIES, DEAL_STAGES, LEADS, LOST, STAGE_PROBABILITY, WON, dealStage, leadOf } from '@/data/boards';
 import { useAccess } from '@/lib/access';
-import { Avatar, ConfirmModal, KpiRow, Modal, PageHeader, PersonPicker, Segmented } from '@/components/ui';
-import { compactMoney } from '@/lib/format';
+import { Avatar, ConfirmModal, KpiRow, Modal, PageHeader, Segmented } from '@/components/ui';
+import { compactMoney, localYmd, shortDate } from '@/lib/format';
 import { teamBoards } from '@/lib/boards';
 import Board from '@/components/board/Board';
-import DealProfile from '@/components/crm/DealProfile';
 import LeadIcon from '@/components/LeadIcon';
+import IndexTable from '@/components/crm/IndexTable';
+import { CreateContact, CreateDeal, parseAmountText } from '@/components/crm/CreateForms';
+import {
+  AssocPicker, AssocRow, Monogram, OwnerCell, Panel, PanelAction, Property, QuickAction, RecordCard, RecordLayout,
+} from '@/components/crm/Record';
+import { Links, NextSteps, Timeline } from '@/components/crm/Profile';
+import {
+  LIFECYCLES, allContacts, canEditCompany, companyIdOf, dealOrg, findCompany, findContact, isOpen, lifecycleOf, weighted,
+} from '@/lib/companies';
 import { cn } from '@/lib/cn';
 
 const PRIORITY_BG = { P1: 'bg-rose-500', P2: 'bg-amber-500', P3: 'bg-sky-500' };
-const LAST_STAGE = DEAL_STAGES[DEAL_STAGES.length - 1]; // Proposal sent: where Make client is
-
-// '250,000' | '$250k' | '85 000' | '1.2m' -> number; '' -> 0; anything else -> null.
-function parseValue(s) {
-  const t = s.replace(/[$,\s]/g, '').toLowerCase();
-  if (!t) return 0;
-  const m = t.match(/^(\d+(?:\.\d+)?)([km])?$/);
-  if (!m) return null;
-  return Math.round(Number(m[1]) * (m[2] === 'm' ? 1e6 : m[2] === 'k' ? 1e3 : 1));
-}
-
-const FIELDS = ['name', 'sector', 'priority', 'contact', 'next', 'stage', 'source'];
-const formOf = (deal) => ({
-  name: deal.name, sector: deal.sector || '', value: deal.value ? String(deal.value) : '', priority: deal.priority || 'P2',
-  contact: deal.contact || '', next: deal.next || '', stage: dealStage(deal), source: leadOf(deal),
-});
-
-// The Lead filter above the board (§21): everything, or one Lead's deals.
+const href = (id) => `#/pipeline/${encodeURIComponent(id)}`;
 const LEAD_FILTER = [
   { id: '', label: 'All' },
   ...Object.entries(LEADS).map(([id, l]) => ({ id, label: l.label, icon: (p) => <LeadIcon lead={id} decorative {...p} /> })),
 ];
-// A deal's Lead colours its block's left edge (on top of the chip's own inset highlight).
-const edgeOf = (deal) => (leadOf(deal) ? { boxShadow: `inset 4px 0 0 ${LEADS[leadOf(deal)].edge}, inset 0 1px 0 rgba(255,255,255,.3)` } : undefined);
+const STAGE_TINT = { [WON]: 'rgba(31,191,134,.22)', [LOST]: 'rgba(226,68,92,.16)' };
+const sum = (list, f = (d) => Number(d.value) || 0) => list.reduce((t, d) => t + f(d), 0);
 
-// After a dialog closes, keyboard focus goes back to the deal's Edit button (its card may have moved column), else to
-// New deal (it was deleted or made a client), else (Pipeline view: no New deal) to the page's title.
-function refocus(dealId) {
-  window.setTimeout(() => {
-    const edit = dealId && document.querySelector(`[data-deal="${CSS.escape(dealId)}"] button[data-edit]`);
-    const fallback = [...document.querySelectorAll('main button')].find((x) => x.textContent.trim() === 'New deal');
-    (edit || fallback || document.querySelector('main h1'))?.focus({ preventScroll: true });
-  }, 0);
-}
-
-/** Make <name> a client? Converting can't be undone: the deal leaves the board for Clients. */
-function ConfirmMakeClient({ name, open, onClose, onConfirm }) {
-  return (
-    <ConfirmModal open={open} onClose={onClose} onConfirm={onConfirm} action="Make client" title={`Make ${name} a client?`}>
-      It moves to Clients and leaves the Pipeline.
-    </ConfirmModal>
-  );
-}
-
-/**
- * New deal (no `deal`) or Edit deal: organisation, sector, value, owner, priority, Lead, next step and, when editing, the
- * stage, Delete and (on Proposal sent) Make client. Editing saves only the fields you changed, so a change someone else (or the
- * booking automation) made while it was open stays; it closes if the deal is deleted or made a client meanwhile.
- */
-function DealForm({ deal: opened, onClose, canConvert }) {
-  const { state, actions } = useStore();
-  const editing = Boolean(opened);
-  const deal = editing ? state.deals.find((x) => x.id === opened.id) : null;
-  const start = useRef(editing ? formOf(opened) : { name: '', sector: '', value: '', priority: 'P2', contact: state.me, next: '', source: '' }); // contact = owner's user id
-  const [f, setF] = useState(start.current);
-  const [err, setErr] = useState('');
-  const [confirm, setConfirm] = useState(null); // 'delete' | 'client': asks on top of the form
-  const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
-  const gone = editing && (!deal || Boolean(deal.clientId));
-  useEffect(() => { if (gone) { onClose(); refocus(null); } }, [gone, onClose]);
-
-  // The form's value, or null (and a hint) when it isn't one; a blank organisation is null with no hint.
-  const checked = () => {
-    if (!f.name.trim()) return null;
-    const value = parseValue(f.value);
-    if (value === null) setErr('Enter an amount, e.g. 250000, 250,000 or 250k');
-    return value;
-  };
-  // Only what changed since the form opened.
-  const changes = (value) => {
-    const out = {};
-    FIELDS.forEach((k) => { if (k in f && f[k] !== start.current[k]) out[k] = f[k]; });
-    if (value !== parseValue(start.current.value)) out.value = value;
-    return out;
-  };
-  const save = (value) => {
-    const patch = changes(value);
-    if (Object.keys(patch).length) actions.updateDeal(deal.id, patch);
-  };
-  const submit = (e) => {
-    e.preventDefault();
-    const value = checked();
-    if (value === null) return;
-    if (editing) save(value);
-    else actions.addDeal({ ...f, name: f.name.trim(), value });
-    onClose();
-    if (editing) refocus(deal.id);
-  };
-  const makeClient = () => {
-    const value = checked();
-    if (value === null) return;
-    setConfirm('client');
-  };
-  if (gone) return null;
-  return (
-    <>
-      <Modal open onClose={onClose} title={editing ? 'Edit deal' : 'New deal'}>
-        <form className="flex flex-col gap-3" onSubmit={submit}>
-          <input className="field" placeholder="Organisation" aria-label="Organisation" value={f.name} onChange={set('name')} autoFocus />
-          <div className="grid grid-cols-2 gap-3">
-            <input className="field" placeholder="Sector" aria-label="Sector" value={f.sector} onChange={set('sector')} />
-            <input className={cn('field', err && '!border-rose-400')} placeholder="Value (AUD / yr)" aria-label="Value" aria-invalid={!!err} inputMode="numeric" value={f.value}
-              onChange={(e) => { setErr(''); set('value')(e); }} />
-            <div className="field flex items-center gap-2 !py-1"><span className="dimmer">Owner</span>
-              <PersonPicker value={f.contact} onChange={(v) => setF((x) => ({ ...x, contact: v }))} size={26} />
-            </div>
-            <select className="field" aria-label="Priority" value={f.priority} onChange={set('priority')}>
-              {DEAL_PRIORITIES.map((p) => <option key={p}>{p}</option>)}
-            </select>
-          </div>
-          {err && <div role="alert" className="text-[12.5px] text-rose-200">{err}</div>}
-          <select className="field" aria-label="Lead" value={f.source} onChange={set('source')}>
-            <option value="">Lead not set</option>
-            {Object.entries(LEADS).map(([id, l]) => <option key={id} value={id}>{l.title}</option>)}
-          </select>
-          <input className="field" placeholder="Next step" aria-label="Next step" value={f.next} onChange={set('next')} />
-          {editing && (
-            <select className="field" aria-label="Stage" value={f.stage} onChange={set('stage')}>
-              {DEAL_STAGES.map((s) => <option key={s} value={s}>{s}</option>)}
-            </select>
-          )}
-          <button type="submit" className="btn-primary rounded-full h-11 font-semibold">{editing ? 'Save' : 'Add to Opportunities'}</button>
-          {editing && (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <button type="button" onClick={() => setConfirm('delete')} className="rounded-full px-3 h-9 font-semibold text-rose-200 hover:bg-white/10">Delete deal</button>
-              {canConvert && f.stage === LAST_STAGE && (
-                <button type="button" onClick={makeClient}
-                  className="inline-flex items-center gap-1 rounded-full chip-on px-3 h-9 font-semibold">Make client<ArrowRight className="h-4 w-4" /></button>
-              )}
-            </div>
-          )}
-        </form>
-      </Modal>
-      {editing && (
-        <>
-          <ConfirmModal open={confirm === 'delete'} onClose={() => setConfirm(null)} title={`Delete ${deal.name}?`}
-            onConfirm={() => { actions.removeDeal(deal.id); onClose(); refocus(null); }} />
-          {/* Your edits first (a corrected name is the client's name), then the client. */}
-          <ConfirmMakeClient name={f.name.trim() || deal.name} open={confirm === 'client'} onClose={() => setConfirm(null)}
-            onConfirm={() => { const value = parseValue(f.value); if (value !== null) save(value); actions.convertDeal(deal.id); onClose(); refocus(null); }} />
-        </>
-      )}
-    </>
-  );
-}
-
-// Small link icon on a deal that came from an outreach contact (named when the viewer can see contacts).
-function FromContact({ contactId }) {
+export default function Pipeline({ sub }) {
   const { state } = useStore();
-  const canSee = useAccess().canView('outreach'); // demo state holds every contact; live RLS hides them at none
-  const c = canSee ? state.contacts.find((x) => x.id === contactId) : null;
-  const label = c ? `From contact ${c.name}` : 'From an outreach contact';
-  return <span role="img" aria-label={label} title={label} className="dimmer"><Link2 className="h-3.5 w-3.5" /></span>;
+  if (sub && state.deals.some((d) => d.id === sub)) return <DealRecord id={sub} />;
+  if (sub) {
+    return (
+      <div>
+        <a href="#/pipeline" className="text-[13px] font-semibold dim hover:text-white">← Pipeline</a>
+        <p className="mt-6 dim">This deal isn’t here any more.</p>
+      </div>
+    );
+  }
+  return <PipelineIndex />;
 }
 
-export default function Pipeline() {
+/** Moving a deal to a closed stage asks first: Closed won makes its company a customer; Closed lost asks why. */
+function useCloser() {
   const { state, actions } = useStore();
   const access = useAccess();
-  const editable = access.canEdit('pipeline'); // view: no drag, stage select, Edit, New deal or Make client
-  const canConvert = editable && access.canEdit('clients'); // convertDeal needs both
+  const [closing, setClosing] = useState(null); // { id, stage }
+  const [reason, setReason] = useState('');
+  const canWin = access.canEdit('pipeline') && access.canEdit('clients');
+  const move = (id, stage) => {
+    const deal = state.deals.find((d) => d.id === id);
+    if (!deal || dealStage(deal) === stage) return;
+    if (stage === WON || stage === LOST) { setReason(''); setClosing({ id, stage }); return; }
+    actions.moveDeal(id, stage);
+  };
+  const deal = closing && state.deals.find((d) => d.id === closing.id);
+  const org = deal ? dealOrg(state, deal) : '';
+  const done = () => setClosing(null);
+  const dialogs = (
+    <>
+      <ConfirmModal open={closing?.stage === WON && canWin} onClose={done} action="Mark as won" title={`Mark ${deal?.name || ''} as won?`}
+        onConfirm={() => { actions.convertDeal(closing.id); done(); }}>
+        {org} becomes a customer and moves to Clients for onboarding.
+      </ConfirmModal>
+      <Modal open={closing?.stage === WON && !canWin} onClose={done} title="Ask a Clients editor">
+        <p className="dim">Marking a deal won makes {org || 'its company'} a customer, which needs edit access to Clients.</p>
+      </Modal>
+      <Modal open={closing?.stage === LOST} onClose={done} title={`Mark ${deal?.name || ''} as lost?`}>
+        <form className="flex flex-col gap-3" onSubmit={(e) => {
+          e.preventDefault();
+          actions.moveDeal(closing.id, LOST);
+          actions.updateDeal(closing.id, { lostReason: reason, ...(deal?.closeDate ? {} : { closeDate: localYmd() }) });
+          done();
+        }}>
+          <input className="field" placeholder="Closed lost reason (optional)" aria-label="Closed lost reason" value={reason} onChange={(e) => setReason(e.target.value)} autoFocus />
+          <button type="submit" className="btn-primary rounded-full h-11 font-semibold">Mark as lost</button>
+        </form>
+      </Modal>
+    </>
+  );
+  return { move, dialogs, canWin };
+}
+
+function PipelineIndex() {
+  const { state } = useStore();
+  const users = useUsers();
+  const access = useAccess();
+  const editable = access.canEdit('pipeline');
+  const [view, setView] = useState('board');
+  const [lead, setLead] = useState('');
+  const [owner, setOwner] = useState('');
   const [over, setOver] = useState(null);
-  const [form, setForm] = useState(null); // null | 'new' | the deal being edited
-  const [making, setMaking] = useState(null); // id of the deal Make client asks about
-  const [profile, setProfile] = useState(null); // id of the deal whose profile is open
-  const [lead, setLead] = useState(''); // the Lead filter: '' (all) | 'lyco' | 'assetstack'
-  // A deal moved by its stage select lands in another column: keep focus on its select there.
-  const refocusStage = (dealId) => window.setTimeout(() => {
-    document.querySelector(`[data-deal="${CSS.escape(dealId)}"] select`)?.focus({ preventScroll: true });
-  }, 0);
-  // Work in Progress (and any other Pipeline board) under the deals, for whoever can see Pipeline.
+  const [adding, setAdding] = useState(null); // the stage New deal starts in
+  const { move, dialogs } = useCloser();
   const lists = teamBoards(state, 'pipeline').filter(access.canViewBoard);
-  // A deal made a client has left the board (it lives in Clients); the rest show in their stage's column.
-  const closeForm = useCallback(() => setForm(null), []);
-  const deals = state.deals.filter((d) => !d.clientId);
-  const ofLead = (d) => !lead || leadOf(d) === lead;
-  // A deal made a client goes by its client's Lead (set in Clients); the deal's own stays as it was when it left the board.
-  const madeOfLead = (d) => !lead || leadOf(state.clients.find((c) => c.id === d.clientId) || d) === lead;
-  const shown = deals.filter(ofLead); // the columns and KPIs follow the Lead filter
-  // The confirm closes if the deal is deleted or made a client meanwhile.
-  const makingDeal = making ? deals.find((d) => d.id === making) : null;
-  useEffect(() => { if (making && !makingDeal) { setMaking(null); refocus(null); } }, [making, makingDeal]);
-  // So does the open profile.
-  const profileGone = Boolean(profile) && !deals.some((d) => d.id === profile);
-  useEffect(() => { if (profileGone) { setProfile(null); refocus(null); } }, [profileGone]);
-  const value = shown.reduce((t, d) => t + (d.value || 0), 0);
+  const shown = useMemo(() => state.deals.filter((d) => (!lead || leadOf(findCompany(state, companyIdOf(d)) || d) === lead || leadOf(d) === lead)
+    && (!owner || d.contact === owner)), [state, lead, owner]);
+  const open = shown.filter(isOpen);
+  const won = shown.filter((d) => dealStage(d) === WON);
   const drop = (stage) => (editable ? {
     onDragOver: (e) => { e.preventDefault(); setOver(stage); },
     onDragLeave: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOver(null); },
-    onDrop: (e) => { e.preventDefault(); setOver(null); const id = e.dataTransfer.getData('text/plain'); if (id) actions.moveDeal(id, stage); },
+    onDrop: (e) => { e.preventDefault(); setOver(null); const id = e.dataTransfer.getData('text/plain'); if (id) move(id, stage); },
   } : {});
+  const closeNew = useCallback(() => setAdding(null), []);
+  const ownerOptions = [{ id: '', label: 'Everyone' }, { id: state.me, label: 'My deals' }];
+
+  const columns = [
+    {
+      id: 'name', label: 'Deal name', fixed: true, get: (d) => d.name,
+      render: (d) => <a href={href(d.id)} className="flex min-w-[180px] items-center gap-2"><LeadIcon lead={leadOf(d)} className="shrink-0" /><span className="hover:underline">{d.name}</span></a>,
+    },
+    { id: 'stage', label: 'Deal stage', get: (d) => ALL_STAGES.indexOf(dealStage(d)), render: (d) => <span className="whitespace-nowrap rounded-full chip px-2.5 py-1 text-[12px]">{dealStage(d)}</span> },
+    { id: 'amount', label: 'Amount', get: (d) => Number(d.value) || 0, render: (d) => <span className="font-bold tnum">{compactMoney(d.value)}</span> },
+    { id: 'close', label: 'Close date', get: (d) => d.closeDate, render: (d) => (d.closeDate ? <span className="whitespace-nowrap">{shortDate(d.closeDate)}</span> : <span className="dimmer">—</span>) },
+    { id: 'owner', label: 'Deal owner', get: (d) => users[d.contact]?.name || '', render: (d) => <OwnerCell userId={d.contact} /> },
+    {
+      id: 'company', label: 'Company', get: (d) => findCompany(state, companyIdOf(d))?.name || '',
+      render: (d) => { const c = findCompany(state, companyIdOf(d)); return c ? <a href={`#/companies/${encodeURIComponent(c.id)}`} className="hover:underline">{c.name}</a> : <span className="dimmer">—</span>; },
+    },
+    { id: 'weighted', label: 'Weighted amount', hidden: true, get: weighted, render: (d) => <span className="tnum">{compactMoney(weighted(d))}</span> },
+    { id: 'priority', label: 'Priority', hidden: true, get: (d) => d.priority, render: (d) => <span className={cn('rounded-full px-2 text-[11px] font-bold', PRIORITY_BG[d.priority])}>{d.priority}</span> },
+    { id: 'next', label: 'Next step', hidden: true, get: (d) => d.next, render: (d) => d.next || <span className="dimmer">—</span> },
+  ];
 
   return (
     <div>
-      <PageHeader title="Pipeline" action={editable ? 'New deal' : undefined} onAction={() => setForm('new')} />
+      <PageHeader title="Pipeline" action={editable ? 'Create deal' : undefined} onAction={() => setAdding(DEAL_STAGES[0])} />
       <KpiRow items={[
-        { value: shown.length, label: 'Open deals', tint: '#334155' },
-        { value: compactMoney(value), label: 'Pipeline value', tint: '#7c3aed' },
-        { value: shown.filter((d) => dealStage(d) === LAST_STAGE).length, label: 'Proposals sent', tint: '#0f9f8f' },
-        { value: state.deals.filter((d) => d.clientId && madeOfLead(d)).length, label: 'Made clients', tint: '#f59e0b' },
+        { value: open.length, label: 'Open deals', tint: '#334155' },
+        { value: compactMoney(sum(open)), label: 'Open deal amount', tint: '#7c3aed' },
+        { value: compactMoney(sum(open, weighted)), label: 'Weighted amount', tint: '#0f9f8f' },
+        { value: compactMoney(sum(won)), label: `Won (${won.length})`, tint: '#f59e0b' },
       ]} />
-      <div className="mt-6">
+      <div className="mt-6 flex flex-wrap items-center gap-2">
+        <Segmented label="Layout" value={view} onChange={setView} options={[{ id: 'board', label: 'Board', icon: Columns3 }, { id: 'table', label: 'Table', icon: List }]} />
         <Segmented label="Lead" options={LEAD_FILTER} value={lead} onChange={setLead} />
+        <Segmented label="Owner" options={ownerOptions} value={owner} onChange={setOwner} />
       </div>
-      <div className="mt-4 overflow-x-auto scroll-thin pb-2">
-        <div className="grid gap-4 min-w-[1120px]" style={{ gridTemplateColumns: `repeat(${DEAL_STAGES.length}, minmax(0, 1fr))` }}>
-          {DEAL_STAGES.map((stage) => {
-            const items = shown.filter((d) => dealStage(d) === stage);
-            return (
-              <div key={stage} className={cn('rounded-[24px] glass p-3', over === stage && 'drag-over')} {...drop(stage)}>
-                <div className="mb-3 flex items-center justify-between px-2 pt-1 font-bold">
-                  {stage}<span className="rounded-full chip px-2 text-[12px] tnum">{items.length}</span>
-                </div>
-                <div className="flex flex-col gap-2 min-h-[90px]">
-                  {items.map((d) => (
-                    <div key={d.id} data-deal={d.id} draggable={editable} onDragStart={editable ? (e) => e.dataTransfer.setData('text/plain', d.id) : undefined}
-                      className={cn('float rounded-[18px] chip p-3.5', editable && 'cursor-grab active:cursor-grabbing')} style={edgeOf(d)}>
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-1.5 font-bold">
-                          <LeadIcon lead={leadOf(d)} className="shrink-0" />
-                          <button type="button" onClick={() => setProfile(d.id)} draggable={false} onMouseDown={(e) => e.stopPropagation()}
-                            className="min-w-0 text-left hover:underline" aria-label={`Open ${d.name}`}>{d.name}</button>
-                          {d.contactId && <FromContact contactId={d.contactId} />}
-                        </div>
-                        <span className="flex shrink-0 items-center gap-1">
-                          {editable && (
-                            <button type="button" data-edit onClick={() => setForm(d)} aria-label={`Edit ${d.name}`} title="Edit"
-                              draggable={false} onMouseDown={(e) => e.stopPropagation()}
-                              className="grid h-7 w-7 place-items-center rounded-full dimmer hover:bg-white/10 hover:text-white"><Pencil className="h-3.5 w-3.5" /></button>
-                          )}
-                          <span className={cn('rounded-full px-2 text-[11px] font-bold', PRIORITY_BG[d.priority])}>{d.priority}</span>
-                        </span>
-                      </div>
-                      {d.next && <div className="mt-1 text-[12.5px] dim">{d.next}</div>}
-                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="font-extrabold tnum text-[16px]">{compactMoney(d.value)}</span>
-                          {d.contact && <Avatar userId={d.contact} size={22} />}
-                        </div>
-                        {stage === LAST_STAGE && canConvert && (
-                          <button type="button" onClick={() => setMaking(d.id)} className="inline-flex items-center gap-1 whitespace-nowrap rounded-full chip-on px-2.5 py-1 text-[12px] font-semibold">
-                            Make client<ArrowRight className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                      </div>
-                      {/* Keyboard path for moving a deal; drag and drop stays as the mouse shortcut. */}
-                      {editable && (
-                        <select className="field mt-2 !rounded-full !py-1 !px-2.5 text-[12px]" aria-label={`Stage for ${d.name}`} value={stage}
-                          draggable={false} onMouseDown={(e) => e.stopPropagation()}
-                          onChange={(e) => { if (actions.moveDeal(d.id, e.target.value)) refocusStage(d.id); }}>
-                          {DEAL_STAGES.map((s) => <option key={s} value={s}>{s}</option>)}
-                        </select>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            );
-          })}
+      {view === 'table' ? (
+        <div className="mt-2">
+          <IndexTable rows={shown} columns={columns} noun="deals" searchLabel="Search deals or companies"
+            views={[{ id: 'all', label: 'All deals' }, { id: 'open', label: 'Open', filter: isOpen }, { id: 'won', label: 'Closed won', filter: (d) => dealStage(d) === WON }, { id: 'lost', label: 'Closed lost', filter: (d) => dealStage(d) === LOST }]}
+            filters={[
+              { id: 'stage', label: 'Stage', options: ALL_STAGES.map((s) => ({ value: s, label: s })), test: (d, v) => dealStage(d) === v },
+              { id: 'priority', label: 'Priority', options: DEAL_PRIORITIES.map((p) => ({ value: p, label: p })), test: (d, v) => d.priority === v },
+            ]}
+            textOf={(d) => [d.name, dealOrg(state, d), d.next].join(' ')} />
         </div>
-      </div>
+      ) : (
+        <div className="mt-4 overflow-x-auto scroll-thin pb-2">
+          <div className="grid gap-3 min-w-[1500px]" style={{ gridTemplateColumns: `repeat(${ALL_STAGES.length}, minmax(0, 1fr))` }}>
+            {ALL_STAGES.map((stage) => {
+              const items = shown.filter((d) => dealStage(d) === stage);
+              return (
+                <div key={stage} className={cn('flex flex-col rounded-[22px] glass p-2.5', over === stage && 'drag-over')} style={STAGE_TINT[stage] ? { background: STAGE_TINT[stage] } : undefined} {...drop(stage)}>
+                  <div className="mb-2 px-1.5 pt-1">
+                    <div className="flex items-center justify-between gap-2 text-[13px] font-bold uppercase tracking-wide">
+                      <span className="truncate">{stage}</span><span className="rounded-full chip px-2 text-[12px] tnum normal-case">{items.length}</span>
+                    </div>
+                  </div>
+                  <div className="flex min-h-[90px] flex-1 flex-col gap-2">
+                    {items.map((d) => <DealCard key={d.id} d={d} draggable={editable && !d.clientId} />)}
+                    {editable && !STAGE_TINT[stage] && (
+                      <button type="button" onClick={() => setAdding(stage)} className="rounded-2xl px-2 py-1.5 text-left text-[12.5px] font-semibold dimmer hover:bg-white/10 hover:text-white">+ Create deal</button>
+                    )}
+                  </div>
+                  <div className="mt-2 border-t border-white/15 px-1.5 pt-2 text-[12px] dim">
+                    <div className="flex justify-between gap-2"><span>Total</span><span className="font-bold tnum text-white">{compactMoney(sum(items))}</span></div>
+                    <div className="flex justify-between gap-2"><span>Weighted ({Math.round(STAGE_PROBABILITY[stage] * 100)}%)</span><span className="tnum">{compactMoney(sum(items, weighted))}</span></div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
       {lists.map((b) => (
         <section key={b.id} className="mt-12">
           <Board board={b} embedded />
         </section>
       ))}
-      {editable && form && (
-        <DealForm key={form === 'new' ? 'new' : form.id} deal={form === 'new' ? null : form} canConvert={canConvert} onClose={closeForm} />
-      )}
-      <DealProfile dealId={profile} onClose={() => setProfile(null)} onEdit={(deal) => setForm(deal)} />
-      {makingDeal && (
-        <ConfirmMakeClient name={makingDeal.name} open onClose={() => setMaking(null)}
-          onConfirm={() => { actions.convertDeal(makingDeal.id); refocus(null); }} />
-      )}
+      {adding && <CreateDeal open onClose={closeNew} stage={adding} />}
+      {dialogs}
     </div>
+  );
+}
+
+function DealCard({ d, draggable }) {
+  const { state } = useStore();
+  const company = findCompany(state, companyIdOf(d));
+  const people = (d.contactIds || []).map((id) => findContact(state, id)).filter(Boolean);
+  return (
+    <a href={href(d.id)} data-deal={d.id} draggable={draggable} onDragStart={draggable ? (e) => e.dataTransfer.setData('text/plain', d.id) : undefined}
+      className={cn('float block rounded-[16px] chip p-3 hover:bg-white/20', draggable && 'cursor-grab active:cursor-grabbing')}
+      style={leadOf(d) ? { boxShadow: `inset 3px 0 0 ${LEADS[leadOf(d)].edge}` } : undefined}>
+      <div className="flex items-start justify-between gap-2">
+        <span className="min-w-0 font-bold leading-snug break-words">{d.name}</span>
+        <span className={cn('shrink-0 rounded-full px-1.5 text-[10.5px] font-bold', PRIORITY_BG[d.priority])}>{d.priority}</span>
+      </div>
+      {company && company.name !== d.name && <div className="mt-0.5 flex items-center gap-1 truncate text-[12px] dim"><Building2 className="h-3 w-3 shrink-0" aria-hidden="true" />{company.name}</div>}
+      <div className="mt-1.5 text-[12.5px]"><span className="dimmer">Amount: </span><span className="font-extrabold tnum">{compactMoney(d.value)}</span></div>
+      {d.closeDate && <div className="text-[12px]"><span className="dimmer">Close date: </span>{shortDate(d.closeDate)}</div>}
+      <div className="mt-2 flex items-center justify-between gap-2">
+        {d.contact ? <Avatar userId={d.contact} size={22} /> : <span />}
+        {people.length > 0 && <span className="truncate text-[11.5px] dimmer">{people.map((p) => p.name || p.email).join(', ')}</span>}
+      </div>
+    </a>
+  );
+}
+
+// ── A deal's record ──────────────────────────────────────────────────────────────────────────────────────────────
+
+function DealRecord({ id }) {
+  const { state, actions } = useStore();
+  const access = useAccess();
+  const deal = state.deals.find((d) => d.id === id);
+  const editable = access.canEdit('pipeline');
+  const { move, dialogs, canWin } = useCloser();
+  const [picking, setPicking] = useState(''); // 'company' | 'contact'
+  const [making, setMaking] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const company = findCompany(state, companyIdOf(deal));
+  const people = (deal.contactIds || []).map((cid) => findContact(state, cid)).filter(Boolean);
+  const stage = dealStage(deal);
+  const won = Boolean(deal.clientId) || stage === WON;
+  const save = (k) => (v) => actions.updateDeal(deal.id, { [k]: v });
+  const stageOptions = ALL_STAGES.filter((s) => s !== WON || canWin || stage === WON).map((s) => ({ value: s, label: s }));
+  const candidates = allContacts(state).filter((x) => !(deal.contactIds || []).includes(x.id));
+
+  const left = (
+    <>
+      <RecordCard badge={<Monogram name={deal.name} size={52} square color="#f59e0b" />} title={deal.name}
+        subtitle={<span className="flex flex-wrap items-center gap-x-2"><span className="font-extrabold text-white tnum">{compactMoney(deal.value)}</span>
+          <span>{stage}</span>{deal.closeDate && <span>· Close date {shortDate(deal.closeDate)}</span>}</span>}
+        actions={(
+          <>
+            <QuickAction icon={StickyNote} label="Note" onClick={() => document.getElementById('deal-activity')?.scrollIntoView({ behavior: 'smooth' })} />
+            {editable && !won && canWin && <QuickAction icon={Trophy} label="Won" onClick={() => move(deal.id, WON)} />}
+            {editable && !won && stage !== LOST && <QuickAction icon={XCircle} label="Lost" onClick={() => move(deal.id, LOST)} />}
+            {company && <QuickAction icon={Building2} label="Company" href={`#/companies/${encodeURIComponent(company.id)}`} />}
+          </>
+        )} />
+      <Panel title="About this deal">
+        <Property label="Deal name" value={deal.name} onSave={save('name')} readOnly={!editable} />
+        <Property label="Amount (AUD / yr)" kind="number" value={deal.value ? String(deal.value) : ''} readOnly={!editable}
+          display={deal.value ? compactMoney(deal.value) : ''} onSave={(v) => { const n = parseAmountText(v); if (n !== null) save('value')(n); }} />
+        <Property label="Deal stage" kind="select" value={stage} options={stageOptions} readOnly={!editable || won} onSave={(v) => move(deal.id, v)} />
+        <Property label="Close date" kind="date" value={deal.closeDate} display={deal.closeDate && shortDate(deal.closeDate)} onSave={save('closeDate')} readOnly={!editable} />
+        <Property label="Deal owner" kind="person" value={deal.contact} onSave={save('contact')} readOnly={!editable} />
+        <Property label="Priority" kind="select" value={deal.priority} options={DEAL_PRIORITIES.map((p) => ({ value: p, label: p }))} onSave={save('priority')} readOnly={!editable} />
+        <Property label="Lead" kind="select" value={leadOf(deal)} onSave={save('source')} readOnly={!editable}
+          options={[{ value: '', label: 'Not set' }, ...Object.entries(LEADS).map(([k, l]) => ({ value: k, label: l.title }))]}
+          display={leadOf(deal) && <span className="inline-flex items-center gap-1.5"><LeadIcon lead={leadOf(deal)} decorative />{LEADS[leadOf(deal)].title}</span>} />
+        <Property label="Next step" value={deal.next} onSave={save('next')} readOnly={!editable} />
+        {deal.sector && <Property label="Industry" value={deal.sector} onSave={save('sector')} readOnly={!editable} />}
+        {stage === LOST && <Property label="Closed lost reason" value={deal.lostReason} onSave={save('lostReason')} readOnly={!editable} />}
+        {editable && !won && (
+          <button type="button" onClick={() => setConfirm(true)} className="mt-2 inline-flex h-9 items-center gap-1.5 rounded-full px-3 font-semibold text-rose-200 hover:bg-white/10">Delete deal</button>
+        )}
+      </Panel>
+    </>
+  );
+
+  const right = (
+    <>
+      <Panel title="Company" count={company ? 1 : 0} action={editable && !won && !picking && <PanelAction label={company ? 'Change' : 'Add'} onClick={() => setPicking('company')} />}>
+        {picking === 'company' && (
+          <AssocPicker options={state.clients.filter((c) => c.id !== company?.id).map((c) => ({ id: c.id, label: c.name, sub: LIFECYCLES[lifecycleOf(c)].label }))}
+            placeholder="Search companies" onCancel={() => setPicking('')} onPick={(cid) => { actions.updateDeal(deal.id, { companyId: cid }); setPicking(''); }} />
+        )}
+        {company ? (
+          <ul className="flex flex-col gap-2">
+            <AssocRow href={`#/companies/${encodeURIComponent(company.id)}`} badge={<Monogram name={company.name} size={30} square color={company.avatar || '#6366f1'} />}
+              title={company.name} sub={[company.domain, LIFECYCLES[lifecycleOf(company)].label].filter(Boolean).join(' · ')}
+              onRemove={editable && !won ? () => actions.updateDeal(deal.id, { companyId: '' }) : undefined} removeLabel={`Remove ${company.name}`} />
+          </ul>
+        ) : picking !== 'company' && <p className="dimmer">No company yet.</p>}
+      </Panel>
+      <Panel title="Contacts" count={people.length} action={editable && !picking && <PanelAction label="Add" onClick={() => setPicking('contact')} />}>
+        {picking === 'contact' && (
+          <AssocPicker options={candidates.map((x) => ({ id: x.id, label: x.name || x.email, sub: [x.email, findCompany(state, x.companyId)?.name].filter(Boolean).join(' · ') }))}
+            placeholder="Search contacts" onCancel={() => setPicking('')}
+            createLabel={canEditCompany(state, company) ? 'Create contact' : undefined} onCreate={canEditCompany(state, company) ? () => { setPicking(''); setMaking(true); } : undefined}
+            onPick={(pid) => { actions.updateDeal(deal.id, { contactIds: [...(deal.contactIds || []), pid] }); setPicking(''); }} />
+        )}
+        {people.length ? (
+          <ul className="flex flex-col gap-2">
+            {people.map((x) => (
+              <AssocRow key={x.id} href={`#/contacts/${encodeURIComponent(x.id)}`} badge={<Monogram name={x.name || x.email} size={30} color="#0ea5e9" />}
+                title={x.name || x.email} sub={[x.role, x.email].filter(Boolean).join(' · ')}
+                onRemove={editable ? () => actions.updateDeal(deal.id, { contactIds: deal.contactIds.filter((v) => v !== x.id) }) : undefined} removeLabel={`Remove ${x.name || x.email}`} />
+            ))}
+          </ul>
+        ) : picking !== 'contact' && <p className="dimmer">No contacts yet.</p>}
+      </Panel>
+    </>
+  );
+
+  return (
+    <RecordLayout back="#/pipeline" backLabel="Pipeline" left={left} right={right}>
+      <StageBar stage={stage} onMove={editable && !won ? (s) => move(deal.id, s) : null} />
+      <div id="deal-activity" className="mt-5 flex flex-col gap-7 rounded-[24px] glass glass-rim p-5">
+        <NextSteps target={{ dealId: deal.id }} />
+        <Timeline target={{ dealId: deal.id }} />
+        <Links target={{ dealId: deal.id }} />
+      </div>
+      {company && making && (
+        <CreateContact open onClose={() => setMaking(false)} companyId={company.id}
+          onCreated={(pid) => actions.updateDeal(deal.id, { contactIds: [...(deal.contactIds || []), pid] })} />
+      )}
+      {!company && making && (
+        <CreateContact open onClose={() => setMaking(false)}
+          onCreated={(pid) => actions.updateDeal(deal.id, { contactIds: [...(deal.contactIds || []), pid] })} />
+      )}
+      <ConfirmModal open={confirm} onClose={() => setConfirm(false)} title={`Delete ${deal.name}?`}
+        onConfirm={() => { actions.removeDeal(deal.id); setConfirm(false); window.location.hash = '/pipeline'; }} />
+      {dialogs}
+    </RecordLayout>
+  );
+}
+
+/** The deal's stages as a row of steps (HubSpot's stage bar); a click moves it there. */
+function StageBar({ stage, onMove }) {
+  const at = ALL_STAGES.indexOf(stage);
+  return (
+    <ol className="flex flex-wrap gap-1.5" aria-label="Deal stage">
+      {ALL_STAGES.map((s, i) => {
+        const current = s === stage;
+        const passed = stage !== LOST && i < at && s !== LOST;
+        return (
+          <li key={s}>
+            <button type="button" disabled={!onMove || current} onClick={() => onMove?.(s)} aria-current={current ? 'step' : undefined}
+              className={cn('inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-semibold',
+                current ? (s === LOST ? 'bg-rose-500/80' : s === WON ? 'bg-emerald-500/80' : 'chip-on') : passed ? 'bg-white/25' : 'chip',
+                onMove && !current && 'hover:bg-white/30')}>
+              {s === WON && <Trophy className="h-3.5 w-3.5" aria-hidden="true" />}{s}
+            </button>
+          </li>
+        );
+      })}
+      <li className="ml-auto self-center text-[12px] dimmer"><CalendarDays className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />Probability {Math.round(STAGE_PROBABILITY[stage] * 100)}%</li>
+    </ol>
   );
 }

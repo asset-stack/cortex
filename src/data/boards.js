@@ -153,10 +153,20 @@ export function withPeople(values) {
 // there's no Won: Make client sits on the last column.
 export const DEAL_STAGES = ['Opportunities', 'Contacted', 'First meetings', 'Demos', 'Proposal sent'];
 export const DEAL_PRIORITIES = ['P1', 'P2', 'P3'];
-/** The column a deal shows in: its stage, or for a stage the board no longer has, the last column for the old Won (an
- *  old browser tab may still write one) and Opportunities for anything else. */
-export const dealStage = (deal) => (DEAL_STAGES.includes(deal?.stage) ? deal.stage
-  : deal?.stage === 'Won' ? DEAL_STAGES[DEAL_STAGES.length - 1] : 'Opportunities');
+// The closed stages after them (0018, §31): Closed won makes the deal's company a customer; Closed lost keeps a reason.
+export const WON = 'Closed won';
+export const LOST = 'Closed lost';
+export const CLOSED_STAGES = [WON, LOST];
+export const ALL_STAGES = [...DEAL_STAGES, ...CLOSED_STAGES];
+// How likely each stage is to close (HubSpot's deal probability), for the weighted amount.
+export const STAGE_PROBABILITY = {
+  Opportunities: 0.1, Contacted: 0.2, 'First meetings': 0.4, Demos: 0.6, 'Proposal sent': 0.8, [WON]: 1, [LOST]: 0,
+};
+/** A deal's stage: its own; Closed won for a deal made a client before 0018 (Make client) or the old Won; Opportunities
+ *  for anything else. */
+export const dealStage = (deal) => (ALL_STAGES.includes(deal?.stage) && !(deal?.clientId && deal.stage !== LOST) ? deal.stage
+  : deal?.clientId || deal?.stage === 'Won' ? WON : 'Opportunities');
+export const isClosed = (deal) => CLOSED_STAGES.includes(dealStage(deal));
 
 // A deal's or client's Lead (0013, §21): the work came through LYCO (co-pitched) or is AssetStack's own. '' = not set.
 // `edge` colours a deal's block; the icon is src/components/LeadIcon.jsx.
@@ -179,9 +189,13 @@ export function cleanDealPatch(patch = {}, userIds = []) {
     out.value = Number(patch.value);
   }
   if ('priority' in patch && DEAL_PRIORITIES.includes(patch.priority)) out.priority = patch.priority;
-  if ('stage' in patch && DEAL_STAGES.includes(patch.stage)) out.stage = patch.stage;
+  // Closed won is never set here: it makes a customer (the store's winDeal, Clients edit).
+  if ('stage' in patch && ALL_STAGES.includes(patch.stage) && patch.stage !== WON) out.stage = patch.stage;
   if ('source' in patch && (patch.source === '' || isLead(patch.source))) out.source = patch.source;
   if ('contact' in patch) out.contact = userIds.includes(patch.contact) ? patch.contact : '';
+  // 0018: close date (a real day or none) and why it was lost.
+  if ('closeDate' in patch) out.closeDate = /^\d{4}-\d{2}-\d{2}$/.test(String(patch.closeDate ?? '')) ? patch.closeDate : '';
+  if ('lostReason' in patch) out.lostReason = text(patch.lostReason).slice(0, 500);
   return out;
 }
 export const CLIENT_STATUSES = {

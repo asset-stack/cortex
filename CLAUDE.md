@@ -72,6 +72,12 @@ setup steps are in `DEPLOY.md`.
   database (`crm_carry_to_client`; `carryDealEntriesLocal()` in demo mode, never client-side in live mode). A meeting
   keeps a link to its notes and a summary: Cortex never reads the Doc. Next steps are board tasks (`values.deal` /
   `values.client`, `dealTasks()` / `clientTasks()`), never entries.
+- **The CRM (0018, `docs/PHASE2.md` §31)**: Companies are `clients` with a `lifecycle` (`lead | opportunity` prospects,
+  `customer | former`), Contacts are `client_contacts` (no company: `state.looseContacts`), and a deal links to its
+  company (`companyId`, any lifecycle; `clientId` still means won and made that client) and contacts (`contactIds`). A
+  prospect follows Pipeline access as well as Clients' (`companyLevel()` in `src/lib/companies.js` ⇄ 0018's policies and
+  `crm_view_company()` / `crm_edit_company()`); only Clients edit makes a customer (Closed won is `convertDeal`). Clients'
+  screens list customers only (`isCustomer`). Index pages use `IndexTable`, record pages `src/components/crm/Record.jsx`.
 - **My list (0017, `docs/PHASE2.md` §27)**: `my_list` / `state.myList` is each person's own list at the top of their
   Dashboard, never linked to a task, day or deal. Private, enforced twice with the same rule: RLS lets only its owner
   read or write a line (`user_id = auth.uid()`, admins and the SuperAdmin too) ⇄ the store's `addListItem` /

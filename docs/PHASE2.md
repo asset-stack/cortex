@@ -1471,6 +1471,25 @@ version that uses it. The `google` Edge Function (§9) gains the route `outreach
   access or Pipeline's (Pipeline view reads it, Pipeline edit adds, changes and deletes it, its contacts and its notes),
   and only Clients edit makes one a customer. A contact follows its company's; one with no company, either module's.
   `public.crm_prospect()`, `crm_view_company()`, `crm_edit_company()`.
+- **Screens**: **Contacts** (`#/contacts`, `src/pages/Contacts.jsx`) and **Companies** (`#/companies`,
+  `src/pages/Companies.jsx`) in the menu for whoever sees Pipeline or Clients; **Pipeline** (`src/pages/Pipeline.jsx`)
+  keeps its place. Each is an index (`src/components/crm/IndexTable.jsx`: view tabs such as All / My / Unassigned,
+  search, filters, Edit columns, sortable headers, bulk owner / lead status / delete, pages of 50) and a record page
+  (`#/contacts/<id>`, `#/companies/<id>`, `#/pipeline/<deal id>`; `src/components/crm/Record.jsx`): the record and its
+  properties on the left (edited in place), activity in the middle (Tasks, Timeline, Links from §19; a customer's
+  Invoices, Billing, Contract, Usage and Access as tabs, `ClientSection`), associations on the right (company, contacts,
+  deals, each with Add / Remove). Pipeline is a board (a column per stage with count, total and weighted amount; Closed won
+  and Closed lost last) or a table; Create deal / contact / company (`src/components/crm/CreateForms.jsx`) can make a new
+  prospect on the way. The deal drawer (`DealProfile`) is gone.
+- **Closed won** (`convertDeal`, Pipeline and Clients edit, as Make client): the deal's company becomes a customer in
+  Onboarding and the deal its client's (`client_id`); a deal with no company makes one as Make client did. **Closed lost**
+  asks for a reason. A won deal's stage doesn't change. Clients (its list, Usage, Expenses, Import usage) lists customers
+  only (`isCustomer`).
+- **0019** (`0019_crm_backfill.sql`), run **after** the release is live: every existing deal gets its company (a deal
+  made a client: that client, Closed won; others the company of the same name, else one new prospect per organisation, a
+  lead in Opportunities, else an opportunity) and the outreach contact it came from as its contact; Closed won on a
+  prospect gets the contract to-do (`client_contract_todo_won`, mirrored by `clientCreatedLocal` in demo mode). The demo
+  does the same once (`crmObjectsDemo` in `src/data/seed.js`).
 - **Order**: run 0018 before the release that uses it (the release saves the new columns); the app live before it works
-  with it.
-- **Tests**: `scripts/test-db.mjs` §130–131.
+  with it. Run 0019 after the release is live.
+- **Tests**: `scripts/test-db.mjs` §130–133; `scripts/test-sync.mjs` *crm (0018, §31)*.

@@ -12,6 +12,7 @@ import { count, localYmd, money2, monthLabel, monthStart, monthlyCost, parseAmou
 import { cn } from '@/lib/cn';
 import { Labelled, MODAL_FORM, MonthNav, NumField, Panel, Switch, moneyField } from './shared';
 import ImportUsage from './ImportUsage';
+import { isCustomer } from '@/lib/companies';
 
 // [key, label, decimal]: credits come from the platform's export and can be fractional.
 const FIELDS = [['credits', 'Credits', true], ['assets', 'Assets'], ['sites', 'Sites'], ['seats', 'Seats']];
@@ -32,7 +33,7 @@ function ClientUsage() {
   const [month, setMonth] = useState(() => state.clients.flatMap((c) => (c.usage || []).map((u) => u.month)).sort().pop() || monthStart(localYmd()));
   const [importing, setImporting] = useState(false);
   const prev = addMonths(month, -1);
-  const rows = state.clients.map((c) => ({ c, u: rowFor(c, month), before: rowFor(c, prev) }));
+  const rows = state.clients.filter(isCustomer).map((c) => ({ c, u: rowFor(c, month), before: rowFor(c, prev) }));
   const reported = rows.filter((r) => r.u);
   const total = (k) => reported.reduce((t, r) => t + (Number(r.u[k]) || 0), 0);
 
@@ -42,7 +43,7 @@ function ClientUsage() {
       <div className="lg:[&>div]:grid-cols-3 [&>div>:first-child]:col-span-2">
         <KpiRow items={[
           { value: count(total('credits')), label: 'Credits', tint: '#f59e0b' },
-          { value: `${reported.length}/${state.clients.length}`, label: 'Clients reporting', tint: '#475569' },
+          { value: `${reported.length}/${rows.length}`, label: 'Clients reporting', tint: '#475569' },
           { value: count(total('assets')), label: 'Assets', tint: '#579bfc' },
           { value: count(total('sites')), label: 'Sites', tint: '#0f9f8f' },
           { value: count(total('seats')), label: 'Seats', tint: '#7c3aed' },

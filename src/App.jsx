@@ -11,6 +11,8 @@ import Dashboard from '@/pages/Dashboard';
 import Team from '@/pages/Team';
 import Calendar from '@/pages/Calendar';
 import Pipeline from '@/pages/Pipeline';
+import Contacts from '@/pages/Contacts';
+import Companies from '@/pages/Companies';
 import Clients from '@/pages/Clients';
 import Outreach from '@/pages/Outreach';
 import Settings from '@/pages/Settings';
@@ -22,7 +24,10 @@ function Page({ route, sub }) {
       return <BoardPage module={route} sub={sub} />;
     case 'calendar': return <Calendar />;
     case 'team': return <Team userId={sub} />;
-    case 'pipeline': return <Pipeline />;
+    case 'pipeline': return <Pipeline sub={sub} />;
+    // The CRM (§31): #/contacts/<id>, #/companies/<id> and #/pipeline/<deal id> are records.
+    case 'contacts': return <Contacts sub={sub} />;
+    case 'companies': return <Companies sub={sub} />;
     case 'clients': return sub ? <BoardPage module="clients" sub={sub} /> : <Clients />;
     // #/outreach and #/clients are their own pages; #/outreach/<board id> and #/clients/<board id> their boards.
     case 'outreach': return sub ? <BoardPage module="outreach" sub={sub} /> : <Outreach />;
@@ -35,6 +40,7 @@ function Page({ route, sub }) {
 // each task on it keeps its board's access rule (src/lib/work.js).
 function allowed(route, access) {
   if (route === 'settings') return access.isAdmin;
+  if (route === 'contacts' || route === 'companies') return access.canView('pipeline') || access.canView('clients');
   return !MODULES.includes(route) || access.canView(route);
 }
 

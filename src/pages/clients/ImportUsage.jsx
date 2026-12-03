@@ -9,6 +9,7 @@ import { addMonths } from '@/lib/automations';
 import { count, localYmd, monthLabel, monthStart } from '@/lib/format';
 import { USAGE_COLUMNS, readUsage, usageMonths } from '@/lib/usageImport';
 import { FILE_INPUT, Labelled, MODAL_FORM, MonthNav } from './shared';
+import { isCustomer } from '@/lib/companies';
 
 const FIGURES = USAGE_COLUMNS.filter((f) => f.key !== 'month');
 const byName = (a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'en-AU', { sensitivity: 'base' });
@@ -17,7 +18,7 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 function ImportForm({ clientId, onClose, onImported }) {
   const { state, actions } = useStore();
   const editable = useAccess().canEdit('clients');
-  const clients = useMemo(() => [...state.clients].sort(byName), [state.clients]);
+  const clients = useMemo(() => state.clients.filter(isCustomer).sort(byName), [state.clients]);
   const [picked, setPicked] = useState('');
   const [csv, setCsv] = useState(null); // { name, headers, rows, firstRow }
   const [mapping, setMapping] = useState({});

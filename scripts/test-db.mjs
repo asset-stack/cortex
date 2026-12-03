@@ -46,6 +46,7 @@ const migration15 = await readFile(new URL('supabase/migrations/0015_deal_tasks_
 const migration16 = await readFile(new URL('supabase/migrations/0016_pipeline_demos.sql', root), 'utf8');
 const migration17 = await readFile(new URL('supabase/migrations/0017_my_list.sql', root), 'utf8');
 const migration18 = await readFile(new URL('supabase/migrations/0018_crm_objects.sql', root), 'utf8');
+const migration19 = await readFile(new URL('supabase/migrations/0019_crm_backfill.sql', root), 'utf8');
 const setupAdmins = await readFile(new URL('supabase/setup-admins.sql', root), 'utf8');
 
 // The parts of a Supabase project the migration relies on. auth.uid() / auth.jwt() read the same
@@ -138,9 +139,13 @@ async function as(userId) {
 
 // What supabase-js .upsert(rows, { onConflict, ignoreDuplicates }) makes PostgREST run: the JSON body through
 // json_to_recordset, ON CONFLICT on the key, and RETURNING (so SELECT policies apply to the new rows).
+const COLUMNS_0018 = new Set(['lifecycle', 'domain', 'phone', 'city', 'company_id', 'contact_ids', 'close_date', 'lost_reason', 'owner_id', 'lead_status', 'created_at']);
+let after0018 = false;
 async function postgrestUpsert(table, body, { onConflict = 'id', ignoreDuplicates = false } = {}) {
   const types = Object.fromEntries((await rows(`select attname, format_type(atttypid, atttypmod) as type from pg_attribute
     where attrelid = $1::regclass and attnum > 0 and not attisdropped`, [`public.${table}`])).map((r) => [r.attname, r.type]));
+  // The app's rows carry 0018's columns; the phases before it check the app of their day, which didn't send them.
+  if (!after0018) body = body.map((r) => Object.fromEntries(Object.entries(r).filter(([c]) => types[c] || !COLUMNS_0018.has(c))));
   const cols = Object.keys(body[0]);
   const missing = cols.filter((c) => !types[c]);
   if (missing.length) return `${table} has no column ${missing.join(', ')}`;
@@ -5231,7 +5236,8 @@ async function syncWriteCheck({ david, alice, boss, hello, early, newcomer, boar
       id: cli, name: 'Example Client', group: 'Active', status: 'Active', priority: 'P1', next: 'Call', sector: 'Utilities',
       contact: david, team: [david, alice], lastContact: '2026-10-01', demo: '', demoUrl: '', platformUrl: 'https://example-client.example.com',
       avatar: '#3b82f6', abn: '', billingAddress: '1 Example St', source: 'lyco',
-      contacts: [{ id: uid(), name: 'Pat', role: 'Finance', email: 'pat@example.com', phone: '0400 000 000', billing: true }],
+      contacts: [{ id: uid(), name: 'Pat', role: 'Finance', email: 'pat@example.com', phone: '0400 000 000', billing: true, owner: alice,
+        leadStatus: 'Connected', createdAt: '2026-10-01T00:00:00.000Z' }],
       contracts: [{
         id: uid(), status: 'Signed', title: 'Software Subscription Agreement', docId: 'doc', docUrl: 'https://docs.google.com/document/d/doc/edit',
         startDate: '2026-11-01', endDate: '2027-10-31', annualFee: 4500.5, paymentTerms: 'Invoiced annually in advance', userLimit: '1 master user',
@@ -5250,7 +5256,11 @@ async function syncWriteCheck({ david, alice, boss, hello, early, newcomer, boar
     deals: [{
       id: dl, name: 'Example Client', sector: 'Utilities', value: '1,500.50', priority: 'P1', stage: 'Won', contact: alice, next: '',
       clientId: cli, contactId: con, source: 'lyco', // the Lead (0013), carried to its client by Make client
+      companyId: cli, contactIds: [], closeDate: '2026-10-15', lostReason: '', // 0018
     }],
+    // A contact at no company yet (0018).
+    looseContacts: [{ id: uid(), name: 'Example Loose', role: 'Engineer', email: 'loose@example.com', phone: '', billing: false, owner: alice,
+      leadStatus: 'New', createdAt: '2026-10-02T00:00:00.000Z' }],
     // A client's meeting (from its deal) and link (0012).
     crmEntries: [
       { id: uid(), dealId: dl, clientId: cli, kind: 'meeting', title: 'Kick-off', body: 'Agreed the pilot',
@@ -5811,8 +5821,12 @@ async function phase13(ctx) {
     editDeal: await saveRows(alice, 'deals', dealRow),
     editClient: await saveRows(hello, 'clients', clientRow),
   };
-  const dealBack = await back('deals', deal);
-  const clientBack = await back('clients', client);
+  // Before 0018 the table has none of its columns: compare the rest.
+  const pre18 = (r) => Object.fromEntries(Object.entries(r).filter(([c]) => !COLUMNS_0018.has(c)));
+  const dealBack = pre18(await back('deals', deal));
+  const clientBack = pre18(await back('clients', client));
+  dealRow[0] = pre18(dealRow[0]);
+  clientRow[0] = pre18(clientRow[0]);
   check('109. sync: a deal’s and a client’s Lead (lyco, assetstack) save from flatten() as PostgREST sends them, for Pipeline / Clients edit, '
     + 'and read back unchanged; view-only saves are refused',
     dealRow.length === 1 && dealRow[0].source === 'lyco' && clientRow.length === 1 && clientRow[0].source === 'assetstack'
@@ -6569,6 +6583,7 @@ async function phase18(ctx) {
   await as(null);
   const first = await run();
   const second = await run();
+  after0018 = true;
   await as(null);
   const splitErrors = await runSplit(db, migration18, { continueOnError: true });
   const body = migration18.replace(/--.*$/gm, '').trim();
@@ -6646,6 +6661,63 @@ async function phase18(ctx) {
   return ctx;
 }
 
+async function phase19(ctx) {
+  const { boss } = ctx;
+  // 132. 0019 gives every deal a company: a deal made a client gets it and Closed won; others the company of the same
+  // name (case and spaces ignored), else one new prospect per organisation (lead in Opportunities, else opportunity); the
+  // outreach contact as the deal's contact, added once to its company. Re-runs change nothing. Closed won on a prospect
+  // (lifecycle to customer, Onboarding) gives its owner admin the contract to-do.
+  await as(null);
+  const customer = (await one("insert into clients (name, status) values ('Example Won Co', 'Active') returning id")).id;
+  const outreach = (await one("insert into contacts (name, org, email, owner_id) values ('Example Person', 'Example Prospect Co', 'Person@Example.com ', $1) returning id", [boss])).id;
+  const made = (await one("insert into deals (name, stage, client_id) values ('Example Won Co', 'Proposal sent', $1) returning id", [customer])).id;
+  const p1 = (await one("insert into deals (name, stage, owner_id, contact_id, source) values ('Example Prospect Co', 'Demos', $1, $2, 'lyco') returning id", [boss, outreach])).id;
+  const p2 = (await one("insert into deals (name, stage) values ('  example   prospect co ', 'Opportunities') returning id")).id;
+  const p3 = (await one("insert into deals (name, stage) values ('Example Fresh Lead', 'Opportunities') returning id")).id;
+  const upsell = (await one("insert into deals (name, stage) values ('example won co', 'Contacted') returning id")).id;
+  const run = async () => db.exec(migration19).then((r) => ({ error: null, done: r.at(-1)?.rows?.[0]?.done ?? null }),
+    async (e) => { await db.exec('rollback').catch(() => {}); return { error: e.message, done: null }; });
+  const first = await run();
+  const snap = async () => ({
+    deals: await rows(`select d.id, d.stage, c.name as company, c.lifecycle, cardinality(d.contact_ids) as people from deals d
+      left join clients c on c.id = d.company_id where d.id = any($1) order by d.id`, [[made, p1, p2, p3, upsell]]),
+    companies: (await one("select count(*)::int as n from clients where name in ('Example Won Co', 'Example Prospect Co', 'Example Fresh Lead')")).n,
+    people: await rows("select name, email, lead_status, owner_id from client_contacts where email = 'person@example.com'"),
+  });
+  const a = await snap();
+  const second = await run();
+  const splitErrors = await runSplit(db, migration19, { continueOnError: true });
+  const b = await snap();
+  const by = (id) => a.deals.find((d) => d.id === id);
+  const res = {
+    ran: first.error === null && second.error === null && !splitErrors.length && first.done === 'Cortex 0019 applied',
+    made: [by(made).stage, by(made).company, by(made).lifecycle],
+    p1: [by(p1).company, by(p1).lifecycle, by(p1).people], p2Same: by(p2).company === by(p1).company,
+    p3: [by(p3).company, by(p3).lifecycle], upsell: [by(upsell).company, by(upsell).lifecycle],
+    companies: a.companies, people: a.people.length, person: a.people[0] && [a.people[0].lead_status, a.people[0].owner_id === boss],
+    again: stable(a) === stable(b),
+  };
+  check('132. 0019 links every deal to a company (made clients Closed won; same name, else one new prospect per organisation) and its '
+    + 'outreach contact once; re-runs change nothing',
+    stable(res) === stable({ ran: true, made: ['Closed won', 'Example Won Co', 'customer'], p1: ['Example Prospect Co', 'opportunity', 1], p2Same: true,
+      p3: ['Example Fresh Lead', 'lead'], upsell: ['Example Won Co', 'customer'], companies: 3, people: 1, person: ['Open deal', true], again: true }),
+    { res, first, second, splitErrors });
+  // Closed won on a prospect: its owner (an admin) gets "Prepare contract".
+  const prospectId = (await one("select id from clients where name = 'Example Prospect Co'")).id;
+  await db.query('update clients set contact_id = $1 where id = $2', [boss, prospectId]);
+  await as(boss);
+  await db.query("update clients set lifecycle = 'customer', status = 'Onboarding', group_name = 'Onboarding' where id = $1", [prospectId]);
+  await as(null);
+  const todo = await one('select title from todos where ref = $1', [`contract:${prospectId}`]);
+  check('133. Closed won on a prospect (customer, Onboarding) gives its admin owner the contract to-do (0019)',
+    todo?.title === 'Prepare contract: Example Prospect Co', todo);
+  await db.query('delete from todos where ref = $1', [`contract:${prospectId}`]);
+  await db.query('delete from deals where id = any($1)', [[made, p1, p2, p3, upsell]]);
+  await db.query("delete from clients where name in ('Example Won Co', 'Example Prospect Co', 'Example Fresh Lead')");
+  await db.query('delete from contacts where id = $1', [outreach]);
+  return first.error ? null : ctx;
+}
+
 // An unexpected exception (e.g. a policy now raising where a check expected 0 rows) is a failure too.
 try {
   const ctx = await main();
@@ -6666,7 +6738,8 @@ try {
   const ctx16 = ctx15 && await phase16(ctx15);
   const ctx17 = ctx16 && await phase17(ctx16);
   const ctx18 = ctx17 && await phase18(ctx17);
-  if (ctx18) await syncWriteCheck(ctx18);
+  const ctx19 = ctx18 && await phase19(ctx18);
+  if (ctx19) await syncWriteCheck(ctx19);
   if (ctx6) await editorRunCheck();
 } catch (e) {
   check('the run finished without an unexpected error', false, e.message);

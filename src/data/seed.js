@@ -706,7 +706,63 @@ export function createSeed() {
   // Do today: David put his Urgent Northside walkthrough on his day (a to-do linked to the task, src/lib/work.js).
   const walkthrough = state.boards.flatMap((b) => b.groups.flatMap((g) => g.items)).find((i) => i.name === 'Northside Diocese: asset register walkthrough');
   if (walkthrough) todo({ assignee: 'david', createdBy: 'david', title: walkthrough.name, start: '14:00', minutes: 60, category: 'Clients', ref: `item:${walkthrough.id}` });
+  crmObjectsDemo(state);
   return state;
+}
+
+
+// The HubSpot-style CRM (0018, §31) in the demo, as the live backfill does it: every company is a customer unless it
+// says otherwise; each open deal gets its company (the customer of the same name, else a new prospect: a lead in
+// Opportunities, an opportunity after it) and the outreach contact it came from as its contact. Runs once.
+function crmObjectsDemo(data) {
+  data.looseContacts ??= [];
+  (data.clients || []).forEach((c) => {
+    c.lifecycle ??= 'customer';
+    c.domain ??= '';
+    c.phone ??= '';
+    c.city ??= '';
+    (c.contacts || []).forEach((x) => { x.owner ??= c.contact || ''; x.leadStatus ??= ''; x.createdAt ??= ''; });
+  });
+  if (data.crmSeeded) return;
+  data.crmSeeded = true;
+  const norm = (v) => String(v ?? '').trim().toLowerCase();
+  const CITY = { 'Riverbend Water': 'Brisbane', 'City of Lakeside': 'Perth', 'Shire of Southcliff': 'Albany', 'Eastgate University Facilities': 'Adelaide' };
+  (data.deals || []).forEach((dl) => {
+    dl.contactIds ??= [];
+    dl.closeDate ??= '';
+    dl.lostReason ??= '';
+    if (dl.clientId) { dl.companyId ||= dl.clientId; return; }
+    if (dl.companyId) return;
+    let company = (data.clients || []).find((c) => norm(c.name) === norm(dl.name));
+    if (!company) {
+      company = {
+        id: uid(), name: dl.name, group: '', status: '', priority: '', next: '', sector: dl.sector || '', contact: dl.contact || '',
+        team: dl.contact ? [dl.contact] : [], lastContact: '', demo: '', demoUrl: '', platformUrl: '', avatar: '#6366f1', abn: '',
+        billingAddress: '', source: dl.source || '', lifecycle: dl.stage === 'Opportunities' ? 'lead' : 'opportunity',
+        domain: `${norm(dl.name).replace(/[^a-z0-9]+/g, '')}.example.com`, phone: '', city: CITY[dl.name] || '',
+        contacts: [], contracts: [], notes: [], tasks: [], invoices: [], access: [], plans: [], usage: [],
+      };
+      data.clients.push(company);
+    }
+    dl.companyId = company.id;
+    const from = (data.contacts || []).find((x) => x.id === dl.contactId);
+    if (from && (from.name || from.email)) {
+      let person = company.contacts.find((x) => (from.email && norm(x.email) === norm(from.email)) || norm(x.name) === norm(from.name));
+      if (!person) {
+        person = { id: uid(), name: from.name, role: '', email: norm(from.email), phone: '', billing: false, owner: from.owner || dl.contact || '',
+          leadStatus: 'Open deal', createdAt: from.last || '' };
+        company.contacts.push(person);
+      }
+      if (!dl.contactIds.includes(person.id)) dl.contactIds.push(person.id);
+    }
+  });
+  // A couple of people met at events, not at a company in Cortex yet.
+  if (!data.looseContacts.length) {
+    data.looseContacts.push(
+      { id: uid(), name: 'Sam Rivera', role: 'Asset manager', email: 'sam.rivera@example.com', phone: '', billing: false, owner: 'josh', leadStatus: 'New', createdAt: '' },
+      { id: uid(), name: 'Priya Natarajan', role: 'Head of facilities', email: 'priya.n@example.com', phone: '', billing: false, owner: 'david', leadStatus: 'Attempted to contact', createdAt: '' },
+    );
+  }
 }
 
 const COLLECTIONS = ['moduleAccess', 'todos', 'routines', 'payments', 'bankStatements', 'expenses', 'subscriptions', 'timeEntries', 'tools',
@@ -845,5 +901,6 @@ export function migrate(data) {
   // Demo only: which routine runs ensureTodosLocal has made (the database's routine_runs), from the to-dos older
   // builds made, so a deleted one doesn't come back.
   data.routineRuns ??= data.todos.filter((t) => t.routineId).map((t) => `${t.day}|${t.routineId}|${t.assignee}`);
+  crmObjectsDemo(data);
   return data;
 }
