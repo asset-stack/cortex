@@ -110,6 +110,11 @@ make sure `gmail.readonly` is listed (it already is if outreach mailboxes are co
 **Automations** (`docs/PHASE2.md` §35): run `0021_rules.sql` (any time; check with
 `select to_regclass('public.automation_rules');`), then add rules in Settings → Automations.
 
+**The schedule** (`docs/PHASE2.md` §36: the AI inbox read every 10 minutes, a 07:30 weekday digest by email): run
+`0022_schedule.sql`, redeploy the google function, then open Cortex once as an admin (that saves the schedule's
+address). Check with `select function_url <> '' from private.cron_settings;` (true) and, after 10 minutes,
+`select ticked_at from private.cron_settings;`.
+
 Once 0018 has run, the SuperAdmin's Cortex links every existing deal to its company and outreach contact by
 itself. `0019_crm_backfill.sql` is optional: it does the same in SQL and adds the trigger that gives Closed won on a
 prospect its contract to-do (`docs/PHASE2.md` §31). Check it with

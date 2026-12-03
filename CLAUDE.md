@@ -80,6 +80,10 @@ setup steps are in `DEPLOY.md`.
   screens list customers only (`isCustomer`). Index pages use `IndexTable`, record pages `src/components/crm/Record.jsx`.
   New columns on existing tables go in `columnsSince` (`CRM_0018` in `schema.js`): writes leave them out until their
   migration has run, and the store's `crmReady()` refuses what needs them.
+- **The schedule (0022, `docs/PHASE2.md` §36)**: pg_cron → pg_net → the google function's `cron` route every 10 minutes,
+  authenticated by a database-made token (rpc `cron_check`), never a JWT or a typed secret. It reads connected inboxes and
+  sends the weekday digests (from the admin connected for Gmail); the address is saved by an admin's Cortex
+  (`cron_set_url`).
 - **Automation rules (0021, `docs/PHASE2.md` §35)**: `automation_rules` / `state.rules` (everyone reads, admins write)
   run only inside the store action that sets them off, as the person making the change (`runRules`: boards they can edit,
   no repeat of an open task), never in the background and never from a task a rule made. Rule logic lives in

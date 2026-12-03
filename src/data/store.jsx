@@ -1460,6 +1460,8 @@ function createActions(mutate, mode) {
     connectInbox: () => googleConnectUrl(mode.invoke, window.location.origin, 'inbox'),
     // → Promise<{ connected, checked_at, demo? }>
     inboxStatus: () => mode.inboxStatus(),
+    // Admins (live): tell the database's schedule (0022) where Cortex's server function is. → Promise<boolean>
+    registerSchedule: () => mode.registerSchedule(),
     // Stop: my suggestions go, and a connection kept only for this is removed. → Promise<boolean>
     stopInbox: () => mode.inboxStop(),
     // Read my new mail now (the google function, with what I can see to match senders). → { ok, read, suggested } | { ok: false, error }
@@ -1792,6 +1794,7 @@ function DemoProvider({ children }) {
     refreshGoogle: async () => {},
     inboxStatus: async () => ({ connected: true, demo: true, checked_at: null }),
     inboxStop: async () => false,
+    registerSchedule: async () => false,
   }), [mutate, commit]);
 
   const outreach = useMemo(() => demoOutreach(state), [state]);
@@ -2454,6 +2457,15 @@ function LiveProvider({ userId, children }) {
           return error ? { connected: false, error: error.message } : { connected: Boolean(data?.connected), checked_at: data?.checked_at || null };
         } catch (e) {
           return { connected: false, error: e?.message || '' };
+        }
+      },
+      // 0022: an admin's Cortex saves its Supabase address for the 10-minute schedule (nothing before 0022 runs).
+      registerSchedule: async () => {
+        try {
+          const { data, error } = await supabase.rpc('cron_set_url', { p_url: String(import.meta.env.VITE_SUPABASE_URL || '').replace(/\/+$/, '') });
+          return !error && Boolean(data);
+        } catch {
+          return false;
         }
       },
       inboxStop: async () => {

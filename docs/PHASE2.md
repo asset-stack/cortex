@@ -1592,3 +1592,22 @@ version that uses it. The `google` Edge Function (§9) gains the route `outreach
 - **Order**: the release works before 0021 (`since: '0021_rules.sql'`: no rule runs, Automations says what to run). The
   demo has three rules (`rulesDemo`).
 - **Tests**: `scripts/test-db.mjs` §135; `scripts/test-sync.mjs` *automation rules*.
+
+## 36. 0022: the schedule — the inbox overnight and a daily digest
+
+- **Why** (owner, 2026-12-03): the AI inbox should read mail without Cortex open, and each person should get their day by
+  email.
+- **The schedule** (0022): pg_cron runs `private.cron_tick()` every 10 minutes (job `cortex-tick`), which posts
+  `{ token }` to the google function's `cron` route with pg_net. The address is saved by the first admin who opens
+  Cortex after 0022 (`ScheduleRegister` in `App.jsx` → store `registerSchedule` → rpc `cron_set_url`, only an
+  `https://<ref>.supabase.co` address); the token is random, made by 0022 in `private.cron_settings`, and the function
+  checks it with rpc `cron_check` (secret key). Nothing to type in.
+- **`cron` route** (no JWT; the token instead): with `ANTHROPIC_API_KEY`, everyone whose inbox is connected
+  (rpc `inbox_people`, least recently read first, up to 20 a run, within 50 s) is read exactly as `inbox-triage` reads
+  the caller's, with what the database knows to match senders (rpc `cron_context`). Then the digests due
+  (rpc `digest_due`: active people with an email, weekdays from 07:30 their time, once a day): their overdue tasks and
+  today's (they own; a `due` or `date` value) and waiting suggestions, sent from the Gmail of the admin connected for
+  sending (rpc `digest_sender`, the SuperAdmin first; `digestEmail()`), marked with rpc `digest_mark`. A day with nothing
+  sends nothing; a failed send isn't marked, so the next run tries again.
+- **Tests**: `scripts/test-db.mjs` §136 (with stand-ins for pg_cron and pg_net); `scripts/test-google.mjs` *cron…*,
+  *digestEmail*.

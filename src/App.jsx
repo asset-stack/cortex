@@ -46,6 +46,14 @@ function allowed(route, access) {
   return !MODULES.includes(route) || access.canView(route);
 }
 
+// Admins: tell the database's schedule (0022, the inbox overnight and the daily digest) where Cortex's server function
+// is, once per visit; a no-op before 0022 and in demo mode.
+function ScheduleRegister() {
+  const { actions } = useStore();
+  useEffect(() => { actions.registerSchedule(); }, [actions]);
+  return null;
+}
+
 // Live mode, the SuperAdmin: deals with no company get one (0019's backfill, done by the app), once 0018 has run and
 // whenever new ones arrive.
 function CrmLinker() {
@@ -107,6 +115,7 @@ export default function App() {
               {access.role === 'staff' && <TimesheetPrompt />}
               <Page route={route} sub={sub} />
               {access.role === 'superadmin' && <CrmLinker />}
+              {access.isAdmin && <ScheduleRegister />}
             </div>
           </main>
           <CommandBar />

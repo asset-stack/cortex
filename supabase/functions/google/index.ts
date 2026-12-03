@@ -34,6 +34,10 @@
 //                                                          the ones that need doing saved as suggestions (rpc inbox_save):
 //                                                          sender, a one-line summary and the task; never the subject or
 //                                                          body (docs/PHASE2.md §33)
+//   POST cron {token}                                    → {ok, inbox, digests}: the database's 10-minute schedule (0022,
+//                                                          rpc cron_check; no JWT): everyone's connected inbox read as
+//                                                          inbox-triage does, and the day's digests due (rpc digest_due)
+//                                                          sent from the admin connected for Gmail (rpc digest_sender)
 //   POST outreach-gmail-sync {force?, since?}            → {ok, claimed, synced, failed, more, pending, since}: the
 //                                                          connected outreach mailboxes whose turn it is (rpc
 //                                                          outreach_gmail_claim), each one's cold threads (ones we started
@@ -95,7 +99,7 @@ const MAX_CELL = 50000; // Google Sheets' limit per cell
 
 const ROUTES = {
   connect: 'POST', callback: 'GET', send: 'POST', contract: 'POST', 'outreach-sync': 'POST', 'calendar-sync': 'POST', 'outreach-gmail-sync': 'POST',
-  'inbox-triage': 'POST',
+  'inbox-triage': 'POST', cron: 'POST',
 };
 const EXPIRED = 'This sign-in link has expired. Go back to Cortex and try again.';
 const NOT_CONNECTED = 'Connect your Google account in Settings first.';
@@ -2390,6 +2394,85 @@ async function inboxTriage(body, me, cfg, fetch, { now = Date.now, limits = {} }
   return { ok: true, read: messages.length, suggested: Number(added) || 0 };
 }
 
+// ── The schedule (docs/PHASE2.md §36, 0022) ───────────────────────────────────────────────────────────────────────
+
+export const CRON_LIMITS = { deadline: 50000, people: 20 };
+export const CORTEX_URL = 'https://cortex.assetstackai.com';
+
+/** A person's digest → { subject, text }, or null when there is nothing in it. */
+export function digestEmail(d) {
+  const overdue = (Array.isArray(d?.overdue) ? d.overdue : []).map(str).filter(Boolean);
+  const today = (Array.isArray(d?.today) ? d.today : []).map(str).filter(Boolean);
+  const inbox = Number(d?.inbox) || 0;
+  if (!overdue.length && !today.length && !inbox) return null;
+  const list = (items) => items.slice(0, 15).map((x) => `• ${x.slice(0, 200)}`).join('\n') + (items.length > 15 ? `\n• and ${items.length - 15} more` : '');
+  const first = str(d.name).split(/\s+/)[0] || 'there';
+  const parts = [`Good morning ${first},`];
+  if (today.length) parts.push(`Due today (${today.length}):\n${list(today)}`);
+  if (overdue.length) parts.push(`Overdue (${overdue.length}):\n${list(overdue)}`);
+  if (inbox) parts.push(`${inbox} email${inbox === 1 ? '' : 's'} waiting to become tasks.`);
+  parts.push(`Open Cortex: ${CORTEX_URL}/#/dashboard`);
+  const bits = [today.length && `${today.length} due today`, overdue.length && `${overdue.length} overdue`, inbox && `${inbox} from email`].filter(Boolean);
+  return { subject: `Your day: ${bits.join(', ')}`, text: parts.join('\n\n') };
+}
+
+// One run of the schedule: everyone's inbox (oldest read first, until the deadline), then the digests due. One person's
+// failure never stops the others; a digest that fails isn't marked, so the next run tries again.
+async function cronRun(body, cfg, fetch, { now = Date.now, limits = {} } = {}) {
+  const lim = { ...CRON_LIMITS, ...limits };
+  const end = now() + lim.deadline;
+  const db = (path, init, fail) => rest(cfg, fetch, 'cron', path, init, fail);
+  const token = str(body?.token);
+  if (!/^[0-9a-f-]{36}$/i.test(token) || (await db('rpc/cron_check', { method: 'POST', body: { p_token: token } }, 'Could not check the schedule.')) !== true) {
+    throw new HttpError(403, 'Not the schedule.');
+  }
+  const result = { ok: true, inbox: { people: 0, read: 0, suggested: 0, failed: 0 }, digests: { sent: 0, empty: 0, failed: 0 } };
+  if (cfg.anthropicKey) {
+    const people = (await db('rpc/inbox_people', { method: 'POST', body: {} }, 'Could not list the inboxes.')) || [];
+    if (people.length) {
+      const context = await db('rpc/cron_context', { method: 'POST', body: {} }, 'Could not read the context.');
+      for (const p of people.slice(0, lim.people)) {
+        if (now() > end) break;
+        try {
+          const r = await inboxTriage({ context }, { uid: str(p.uid), name: str(p.name), email: str(p.email) }, cfg, fetch, { now });
+          result.inbox.people++;
+          result.inbox.read += r.read;
+          result.inbox.suggested += r.suggested;
+        } catch (e) {
+          result.inbox.failed++;
+          console.error('google/cron: inbox', e instanceof HttpError ? e.status : (e?.name || 'Error'));
+        }
+      }
+    }
+  }
+  const due = (await db('rpc/digest_due', { method: 'POST', body: {} }, 'Could not list the digests.')) || [];
+  if (!due.length) return result;
+  let sender = null;
+  for (const d of due) {
+    if (now() > end) break;
+    const mail = digestEmail(d);
+    const mark = (sent) => db('rpc/digest_mark', { method: 'POST', body: { p_user: d.uid, p_day: d.day, p_sent: sent } }, 'Could not mark the digest.');
+    if (!mail) { await mark(false); result.digests.empty++; continue; }
+    try {
+      sender ??= await db('rpc/digest_sender', { method: 'POST', body: {} }, 'Could not find who sends digests.');
+      if (!sender?.uid) { result.digests.failed++; continue; } // nobody connected for Gmail sending yet
+      const { token: access, email } = await googleAccess(cfg, fetch, { uid: sender.uid });
+      const to = str(d.email).toLowerCase();
+      if (!EMAIL.test(to)) { await mark(false); result.digests.empty++; continue; }
+      const mime = buildMime({ fromName: 'Cortex', fromEmail: email, to: [to], subject: mail.subject, text: mail.text });
+      await google(fetch, GMAIL_SEND, {
+        method: 'POST', headers: { Authorization: `Bearer ${access}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ raw: base64url(mime) }),
+      });
+      await mark(true);
+      result.digests.sent++;
+    } catch (e) {
+      result.digests.failed++;
+      console.error('google/cron: digest', e instanceof HttpError ? e.status : (e?.name || 'Error'));
+    }
+  }
+  return result;
+}
+
 // ── Entry ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
 // `limits` (GMAIL_LIMITS overrides), `now` (ms) and `sleep` are only for tests of outreach-gmail-sync.
@@ -2425,6 +2508,7 @@ export async function handle(req, { env = {}, fetch = globalThis.fetch, limits =
       await outreachCaller(req, cfg, fetch);
       return json(200, await gmailSync(await readBody(req), cfg, fetch, { limits, now, sleep }), origin);
     }
+    if (route === 'cron') return json(200, await cronRun(await readBody(req), cfg, fetch, { now }), origin);
     if (route === 'inbox-triage') {
       const me = await staffCaller(req, cfg, fetch);
       return json(200, await inboxTriage(await readBody(req), me, cfg, fetch, { now }), origin);

@@ -3600,5 +3600,59 @@ await check('inbox helpers: parseFrom, matchSender (webmail never matches a comp
   assert.deepEqual(g.parseTriage('[{"id":"a"},{"nope":1}, 3]'), [{ id: 'a' }]);
 });
 
+
+// ── The schedule (§36) ─────────────────────────────────────────────────────────────────────────────────────────────
+
+const TOKEN = '6f1c8a2e-1111-4222-8333-944455556666';
+const cronRoutes = (over = {}) => inboxRoutes({
+  [`${RPC}/cron_check`]: (c) => reply(200, c.json().p_token === TOKEN),
+  [`${RPC}/inbox_people`]: () => reply(200, [{ uid: 'u-ana', name: 'Ana Example', email: 'ana@example.com' }]),
+  [`${RPC}/cron_context`]: () => reply(200, context),
+  [`${RPC}/digest_due`]: () => reply(200, [
+    { uid: 'u-ana', name: 'Ana Example', email: 'ana@example.com', day: '2026-12-03', overdue: ['Old thing'], today: ['Ship it'], inbox: 2 },
+    { uid: 'u-bo', name: 'Bo', email: 'bo@example.com', day: '2026-12-03', overdue: [], today: [], inbox: 0 },
+  ]),
+  [`${RPC}/digest_sender`]: () => reply(200, { uid: 'u-ana', name: 'Ana Example', email: 'ana@example.com' }),
+  [`${RPC}/digest_mark`]: () => new Response(null, { status: 204 }),
+  [`${RPC}/google_token`]: () => reply(200, { email: 'ana@example.com', refresh_token: 'stored-refresh-token', scopes: `${g.SCOPES} ${g.INBOX_SCOPES}` }),
+  ...over,
+});
+
+await check('cron: the schedule\'s token reads every connected inbox and sends the day\'s digests (none when empty), without a JWT', async () => {
+  const r = await run('cron', { body: { token: TOKEN }, auth: '', env: AI_ENV, routes: cronRoutes() });
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual(r.data, { ok: true, inbox: { people: 1, read: 3, suggested: 1, failed: 0 }, digests: { sent: 1, empty: 1, failed: 0 } });
+  assert.equal(r.to(ANTHROPIC).length, 1);
+  const sent = r.to(GMAIL);
+  assert.equal(sent.length, 1);
+  const mime = Buffer.from(sent[0].json().raw, 'base64url').toString();
+  assert.match(mime, /To: ana@example\.com/);
+  assert.match(mime, /Subject: Your day: 1 due today, 1 overdue, 2 from email/);
+  assert.deepEqual(r.to(`${RPC}/digest_mark`).map((c) => [c.json().p_user, c.json().p_sent]), [['u-ana', true], ['u-bo', false]]);
+});
+
+await check('cron: a wrong or missing token → 403 before anything is read; no API key skips the inbox but still sends digests; a failed send isn\'t marked', async () => {
+  let r = await run('cron', { body: { token: '00000000-0000-4000-8000-000000000000' }, auth: '', env: AI_ENV, routes: cronRoutes() });
+  assert.equal(r.status, 403);
+  assert.equal(r.to(`${RPC}/inbox_people`).length + r.to(`${RPC}/digest_due`).length, 0);
+  r = await run('cron', { body: {}, auth: '', env: AI_ENV, routes: cronRoutes() });
+  assert.equal(r.status, 403);
+  r = await run('cron', { body: { token: TOKEN }, auth: '', routes: cronRoutes() });
+  assert.equal(r.status, 200);
+  assert.deepEqual([r.to(`${RPC}/inbox_people`).length, r.data.digests.sent], [0, 1]);
+  r = await run('cron', { body: { token: TOKEN }, auth: '', routes: cronRoutes({ [GMAIL]: () => reply(500, { error: { message: 'boom' } }) }) });
+  assert.deepEqual(r.data.digests, { sent: 0, empty: 1, failed: 1 });
+  assert.deepEqual(r.to(`${RPC}/digest_mark`).map((c) => c.json().p_user), ['u-bo']);
+});
+
+await check('digestEmail: nothing → null; lists capped at 15; first name; link to Cortex', async () => {
+  assert.equal(g.digestEmail({ name: 'A', overdue: [], today: [], inbox: 0 }), null);
+  const m = g.digestEmail({ name: 'Ana Example', overdue: Array.from({ length: 17 }, (_, i) => `T${i}`), today: [], inbox: 1 });
+  assert.equal(m.subject, 'Your day: 17 overdue, 1 from email');
+  assert.match(m.text, /^Good morning Ana,/);
+  assert.match(m.text, /• T14\n• and 2 more/);
+  assert.match(m.text, /https:\/\/cortex\.assetstackai\.com\/#\/dashboard/);
+});
+
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed');
 process.exit(failures ? 1 : 0);

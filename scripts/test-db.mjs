@@ -49,6 +49,7 @@ const migration18 = await readFile(new URL('supabase/migrations/0018_crm_objects
 const migration19 = await readFile(new URL('supabase/migrations/0019_crm_backfill.sql', root), 'utf8');
 const migration20 = await readFile(new URL('supabase/migrations/0020_inbox.sql', root), 'utf8');
 const migration21 = await readFile(new URL('supabase/migrations/0021_rules.sql', root), 'utf8');
+const migration22 = await readFile(new URL('supabase/migrations/0022_schedule.sql', root), 'utf8');
 const setupAdmins = await readFile(new URL('supabase/setup-admins.sql', root), 'utf8');
 
 // The parts of a Supabase project the migration relies on. auth.uid() / auth.jwt() read the same
@@ -6819,6 +6820,70 @@ async function phase21(ctx) {
   return ctx;
 }
 
+async function phase22(ctx) {
+  const { alice, boss } = ctx;
+  // 136. 0022 (with stand-ins for pg_cron and pg_net, which PGlite lacks): runs whole, again and statement by statement;
+  // schedules cortex-tick once; only admins save the address, and only a Supabase one; the tick calls nothing until then,
+  // then posts the token; cron_check knows only that token; digest_due lists people on a weekday from 07:30 their time,
+  // with their overdue and today's tasks and waiting suggestions, until marked; digest_sender is the admin who can send.
+  await as(null);
+  await db.exec(`
+    create schema if not exists cron;
+    create table if not exists cron.job (jobname text primary key, schedule text, command text);
+    create or replace function cron.schedule(n text, s text, c text) returns bigint language sql as $$ insert into cron.job values (n, s, c) on conflict (jobname) do update set schedule = excluded.schedule, command = excluded.command returning 1::bigint $$;
+    create or replace function cron.unschedule(n text) returns boolean language sql as $$ delete from cron.job where jobname = n returning true $$;
+    create schema if not exists net;
+    create table if not exists net.calls (url text, body jsonb);
+    create or replace function net.http_post(url text, body jsonb, headers jsonb default '{}', timeout_milliseconds int default 1000) returns bigint language sql as $$ insert into net.calls values (url, body) returning 1::bigint $$;
+  `);
+  const sql = migration22.replace(/^create extension.*$/gm, '');
+  const run = async () => db.exec(sql).then((r) => ({ error: null, done: r.at(-1)?.rows?.[0]?.done ?? null }),
+    async (e) => { await db.exec('rollback').catch(() => {}); return { error: e.message, done: null }; });
+  const first = await run();
+  const second = await run();
+  const splitErrors = await runSplit(db, sql, { continueOnError: true });
+  if (first.error) { check('136. 0022 runs', false, first); return null; }
+  const res = {};
+  res.jobs = (await rows("select jobname, schedule from cron.job")).map((r) => `${r.jobname} ${r.schedule}`);
+  await db.query('select private.cron_tick()');
+  res.callsBefore = (await one('select count(*)::int as n from net.calls')).n;
+  await as(alice);
+  res.staffSets = await db.query("select public.cron_set_url('https://abc.supabase.co')").then(() => true, () => false);
+  await as(boss);
+  res.badUrl = (await one("select public.cron_set_url('https://evil.example.com') as ok")).ok;
+  res.goodUrl = (await one("select public.cron_set_url('https://abcdef.supabase.co') as ok")).ok;
+  res.callCheck = await db.query("select public.cron_check(gen_random_uuid())").then(() => true, () => false);
+  await as(null);
+  await db.query('select private.cron_tick()');
+  const call = await one('select url, body from net.calls');
+  res.call = call.url;
+  res.tokenOk = (await one('select public.cron_check($1::uuid) as ok', [call.body.token])).ok;
+  res.otherToken = (await one('select public.cron_check(gen_random_uuid()) as ok')).ok;
+  // A task Alice owns, due the day before and on 2026-12-03 (a Thursday); she is in Sydney.
+  await db.query("update public.profiles set timezone = 'Australia/Sydney' where id = $1", [alice]);
+  const board = (await one('select board_key, board_id, group_id from public.items limit 1'));
+  const t1 = (await one(`insert into public.items (board_key, board_id, group_id, name, values, done, position) values ($4, $1, $2, 'Old thing', $3::jsonb, false, 900) returning id`, [board.board_id, board.group_id, JSON.stringify({ people: [alice], due: '2026-12-02' }), board.board_key])).id;
+  const t2 = (await one(`insert into public.items (board_key, board_id, group_id, name, values, done, position) values ($4, $1, $2, 'Today thing', $3::jsonb, false, 901) returning id`, [board.board_id, board.group_id, JSON.stringify({ people: [alice], due: '2026-12-03' }), board.board_key])).id;
+  const dueAt = async (iso) => (await one('select public.digest_due($1::timestamptz) as d', [iso])).d.find((x) => x.uid === alice) || null;
+  res.early = await dueAt('2026-12-02T20:00:00Z'); // 07:00 in Sydney
+  const at = await dueAt('2026-12-02T21:00:00Z'); // 08:00 in Sydney
+  res.at = at && { day: at.day, overdue: at.overdue, today: at.today };
+  res.weekend = await dueAt('2026-12-05T21:00:00Z'); // Sunday 08:00
+  await db.query("select public.digest_mark($1, '2026-12-03', true)", [alice]);
+  res.marked = await dueAt('2026-12-02T23:00:00Z');
+  res.sender = (await one('select public.digest_sender() as s')).s;
+  await db.query('delete from public.items where id = any($1)', [[t1, t2]]);
+  await db.query('delete from private.digest_sent');
+  check('136. 0022: the 10-minute schedule, its address (admins, Supabase only) and token; whose digest is due, with what; who sends it',
+    first.error === null && second.error === null && !splitErrors.length && first.done === 'Cortex 0022 applied'
+      && stable({ ...res, sender: undefined }) === stable({
+        jobs: ['cortex-tick */10 * * * *'], callsBefore: 0, staffSets: false, badUrl: false, goodUrl: true, callCheck: false,
+        call: 'https://abcdef.supabase.co/functions/v1/google/cron', tokenOk: true, otherToken: false, early: null,
+        at: { day: '2026-12-03', overdue: ['Old thing'], today: ['Today thing'] }, weekend: null, marked: null, sender: undefined,
+      }), { res, splitErrors, second });
+  return ctx;
+}
+
 // An unexpected exception (e.g. a policy now raising where a check expected 0 rows) is a failure too.
 try {
   const ctx = await main();
@@ -6842,7 +6907,8 @@ try {
   const ctx19 = ctx18 && await phase19(ctx18);
   const ctx20 = ctx19 && await phase20(ctx19);
   const ctx21 = ctx20 && await phase21(ctx20);
-  if (ctx21) await syncWriteCheck(ctx21);
+  const ctx22 = ctx21 && await phase22(ctx21);
+  if (ctx22) await syncWriteCheck(ctx22);
   if (ctx6) await editorRunCheck();
 } catch (e) {
   check('the run finished without an unexpected error', false, e.message);
