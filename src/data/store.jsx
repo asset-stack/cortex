@@ -17,7 +17,7 @@ import {
   isYmd, makeTodo, mondayOf, nextInvoiceNumber, termsOf, toHhmm, uid,
 } from '@/lib/automations';
 import { TEAM_TIMEZONE, browserTimezone, daysBetween, invoiceTotals, localYmd, parseAmount, ymdIn } from '@/lib/format';
-import { acceptedValues, boardValues, itemRef, newTaskValues, nextValues, todoForItem, todoItemId } from '@/lib/work';
+import { acceptedValues, boardValues, dueKey, itemRef, newTaskValues, nextValues, todoForItem, todoItemId } from '@/lib/work';
 import { canAddEntry, canChangeEntry, carryDealEntriesLocal, cleanEntry, dropDealEntriesLocal } from '@/lib/crm';
 import { cleanListText, listOf, placeLine } from '@/lib/myList';
 import {
@@ -1383,6 +1383,61 @@ function createActions(mutate, mode) {
       return true;
     }),
 
+    // ── The AI inbox (0020, §33): your own Gmail read by Claude into suggested tasks ──
+
+    // Anyone: connect my Gmail (read only) for the inbox. Comes back to the Dashboard. → { ok, url } | { ok: false, error }
+    connectInbox: () => googleConnectUrl(mode.invoke, window.location.origin, 'inbox'),
+    // → Promise<{ connected, checked_at, demo? }>
+    inboxStatus: () => mode.inboxStatus(),
+    // Stop: my suggestions go, and a connection kept only for this is removed. → Promise<boolean>
+    stopInbox: () => mode.inboxStop(),
+    // Read my new mail now (the google function, with what I can see to match senders). → { ok, read, suggested } | { ok: false, error }
+    checkInbox: () => {
+      const d = mode.read((st) => st);
+      const open = (d.deals || []).filter((x) => !x.clientId && !['Closed won', 'Closed lost'].includes(x.stage));
+      return mode.invoke('google/inbox-triage', { context: {
+        team: d.users.filter((u) => u.active !== false).map((u) => ({ id: u.id, name: u.name })),
+        companies: (d.clients || []).slice(0, 800).map((c) => ({ id: c.id, name: c.name, domain: c.domain || '' })),
+        contacts: [...(d.clients || []).flatMap((c) => (c.contacts || []).map((x) => ({ id: x.id, email: x.email, companyId: c.id }))),
+          ...(d.looseContacts || []).map((x) => ({ id: x.id, email: x.email, companyId: '' }))].filter((x) => x.email).slice(0, 2000),
+        deals: open.slice(0, 500).map((x) => ({ id: x.id, name: x.name, companyId: x.companyId || '' })),
+      } });
+    },
+    // Accept a suggestion as a task on `boardId` (one you edit), with your edits (task, due, priority, owner); its sender
+    // and summary go in the task's first update, and its company / deal fill the board's Client / Deal columns when it has
+    // them. → the new task's id, or false.
+    acceptSuggestion: (id, { boardId, task, due, priority, owner } = {}) => onBoard(boardId, (d, b) => {
+      const x = (d.inbox || []).find((v) => v.id === id && v.user === d.me && v.status === 'new');
+      const name = textOf(task ?? x?.task).trim();
+      if (!x || !name) return false;
+      if (!b.groups.length) b.groups.push(firstGroup(b.module));
+      const item = newItem({ name, values: {} }, [d.me]);
+      const who = userExists(d, owner ?? x.owner) ? (owner ?? x.owner) : d.me;
+      const pr = priority ?? x.priority;
+      const day = due ?? x.due;
+      item.values = boardValues(b, seeing(d, b, newTaskValues({
+        people: [who], ...(pr ? { priority: pr } : {}), ...(day ? { [dueKey(b)]: day } : {}),
+        ...(x.companyId ? { client: x.companyId } : {}), ...(x.dealId ? { deal: x.dealId } : {}),
+      }, { me: d.me, now: nowIso() })));
+      item.updates.unshift({ id: uid(), user: d.me, text: `From ${x.fromName || x.fromEmail}${x.fromEmail ? ` <${x.fromEmail}>` : ''}: ${x.summary}`.slice(0, 1000), ts: nowIso() });
+      b.groups[0].items.push(item);
+      Object.assign(x, { status: 'accepted', itemId: item.id });
+      return item.id;
+    }),
+    dismissSuggestion: (id) => mutate((d) => {
+      const x = (d.inbox || []).find((v) => v.id === id && v.user === d.me && v.status === 'new');
+      if (!x) return false;
+      x.status = 'dismissed';
+      return true;
+    }),
+    // Put a dismissed or accepted suggestion back in the list.
+    restoreSuggestion: (id) => mutate((d) => {
+      const x = (d.inbox || []).find((v) => v.id === id && v.user === d.me && v.status !== 'new');
+      if (!x) return false;
+      Object.assign(x, { status: 'new', itemId: '' });
+      return true;
+    }),
+
     // ── Your Google account (admins): Gmail for invoices, Drive and Docs for contracts ──
 
     // → Promise<{ ok: true, url } | { ok: false, error }>: the browser goes to `url` (Google) and comes back to Settings.
@@ -1664,6 +1719,8 @@ function DemoProvider({ children }) {
     calendarStop: async () => false,
     gmailDisconnect: async () => false,
     refreshGoogle: async () => {},
+    inboxStatus: async () => ({ connected: true, demo: true, checked_at: null }),
+    inboxStop: async () => false,
   }), [mutate, commit]);
 
   const outreach = useMemo(() => demoOutreach(state), [state]);
@@ -2315,6 +2372,22 @@ function LiveProvider({ userId, children }) {
       calendarStop: async () => {
         try {
           const { data, error } = await supabase.rpc('calendar_stop');
+          return !error && Boolean(data);
+        } catch {
+          return false;
+        }
+      },
+      inboxStatus: async () => {
+        try {
+          const { data, error } = await supabase.rpc('inbox_status');
+          return error ? { connected: false, error: error.message } : { connected: Boolean(data?.connected), checked_at: data?.checked_at || null };
+        } catch (e) {
+          return { connected: false, error: e?.message || '' };
+        }
+      },
+      inboxStop: async () => {
+        try {
+          const { data, error } = await supabase.rpc('inbox_stop');
           return !error && Boolean(data);
         } catch {
           return false;

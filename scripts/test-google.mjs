@@ -3499,5 +3499,106 @@ await check('gmail sync: no connection, a mailbox gone mid-run, a failed save or
   assert.deepEqual(pick(queued.data, ['failed', 'pending']), { failed: 1, pending: 2 });
 });
 
+// ── The AI inbox (§33) ───────────────────────────────────────────────────────────────────────────────────────────────
+
+const INBOX_GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
+const ANTHROPIC = 'https://api.anthropic.com/v1/messages';
+const AI_ENV = { ...ENV, ANTHROPIC_API_KEY: 'sk-ant-test' };
+const part = (mimeType, text) => ({ mimeType, body: { data: Buffer.from(text).toString('base64url') } });
+const gmailMessage = (id, from, subject, text, at, html = false) => ({
+  id, threadId: `t-${id}`, internalDate: String(at),
+  payload: { mimeType: 'multipart/alternative', headers: [{ name: 'From', value: from }, { name: 'Subject', value: subject }],
+    parts: [html ? part('text/html', `<p>${text}</p><style>x{}</style>`) : part('text/plain', `${text}\n\nOn Mon, Pat wrote:\n> old stuff`)] },
+});
+const inboxRoutes = (over = {}) => ({
+  [`${RPC}/inbox_job`]: () => reply(200, { on: true, checked_at: '2026-12-03T00:00:00+00:00', email: 'ana@example.com' }),
+  [`${RPC}/google_token`]: () => reply(200, { email: 'ana@example.com', refresh_token: 'stored-refresh-token', scopes: g.INBOX_SCOPES }),
+  [`${INBOX_GMAIL}/messages?`]: () => reply(200, { messages: [{ id: 'm1' }, { id: 'm2' }, { id: 'm3' }] }),
+  [`${INBOX_GMAIL}/messages/m1`]: () => reply(200, gmailMessage('m1', '"Pat Example" <Pat@Westbay.example.com>', 'Demo next week?', 'Could you book us a demo by 10 Dec? Thanks', 1764723600000)),
+  [`${INBOX_GMAIL}/messages/m2`]: () => reply(200, gmailMessage('m2', 'News <news@vendor.example.com>', 'Weekly digest', 'Our <b>news</b> this week', 1764720000000, true)),
+  [`${INBOX_GMAIL}/messages/m3`]: () => reply(200, gmailMessage('m3', 'Ana Example <ana@example.com>', 'Re: demo', 'Sent by me', 1764727200000)),
+  [ANTHROPIC]: () => reply(200, { content: [{ type: 'text', text: 'Here you go:\n[{"id":"m1","category":"action","task":"Book Westbay a demo","summary":"Pat wants a demo before 10 Dec","due":"2026-12-10","priority":"High","owner":"u-josh"},{"id":"m2","category":"ignore"},{"id":"zz","category":"action","task":"Made up"}]' }] }),
+  [`${RPC}/inbox_save`]: () => reply(200, 1),
+  ...over,
+});
+const context = {
+  team: [{ id: 'u-ana', name: 'Ana Example' }, { id: 'u-josh', name: 'Josh' }],
+  companies: [{ id: 'c-west', name: 'Westbay Council', domain: 'westbay.example.com' }],
+  contacts: [], deals: [{ id: 'd-west', name: 'Westbay upsell', companyId: 'c-west' }],
+};
+
+await check('inbox-triage: new mail → Claude → only actions saved (sender, summary, task, matches), never the subject or body; own mail and other ids skipped', async () => {
+  const r = await run('inbox-triage', { body: { context }, env: AI_ENV, routes: inboxRoutes() });
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual(r.data, { ok: true, read: 3, suggested: 1 });
+  const list = new URL(r.to(`${INBOX_GMAIL}/messages?`)[0].url);
+  assert.match(list.searchParams.get('q'), /^in:inbox -category:promotions -category:social -category:forums after:\d+$/);
+  assert.equal(list.searchParams.get('q').split('after:')[1], String(Date.parse('2026-12-03T00:00:00Z') / 1000 + 1), 'from just after the last read');
+  const ai = r.to(ANTHROPIC)[0];
+  assert.equal(ai.headers.get('x-api-key'), 'sk-ant-test');
+  const prompt = ai.json();
+  assert.equal(prompt.model, g.DEFAULT_MODEL);
+  assert.match(prompt.messages[0].content, /Could you book us a demo by 10 Dec\? Thanks/);
+  assert.doesNotMatch(prompt.messages[0].content, /old stuff|Sent by me|<style>/, 'quoted history, own mail and markup stay out');
+  assert.match(prompt.messages[0].content, /Our news this week/);
+  const save = r.to(`${RPC}/inbox_save`)[0].json();
+  assert.equal(save.p_user, 'u-ana');
+  assert.equal(save.p_checked, new Date(1764727200000).toISOString(), 'read mark: the newest message read, own included');
+  assert.deepEqual(save.p_rows, [{
+    message_id: 'm1', thread_id: 't-m1', from_name: 'Pat Example', from_email: 'pat@westbay.example.com', summary: 'Pat wants a demo before 10 Dec',
+    task: 'Book Westbay a demo', due: '2026-12-10', priority: 'High', owner_id: 'u-josh', received_at: new Date(1764723600000).toISOString(),
+    contact_id: '', company_id: 'c-west', deal_id: 'd-west',
+  }]);
+  assert.ok(!JSON.stringify(save).includes('Demo next week') && !JSON.stringify(save).includes('Could you book'), 'no subject or body saved');
+});
+
+await check('inbox-triage: no API key → 503 (nothing read); not connected → 409; no new mail → nothing sent to Claude; Claude refusing the key → 502 and the read mark stays', async () => {
+  let r = await run('inbox-triage', { body: { context }, routes: inboxRoutes() });
+  assert.equal(r.status, 503);
+  assert.match(r.data.error, /ANTHROPIC_API_KEY/);
+  assert.equal(r.to(INBOX_GMAIL).length, 0);
+  r = await run('inbox-triage', { body: {}, env: AI_ENV, routes: inboxRoutes({ [`${RPC}/inbox_job`]: () => reply(200, { on: false }) }) });
+  assert.equal(r.status, 409);
+  r = await run('inbox-triage', { body: {}, env: AI_ENV, routes: inboxRoutes({ [`${INBOX_GMAIL}/messages?`]: () => reply(200, { resultSizeEstimate: 0 }) }) });
+  assert.deepEqual([r.status, r.data, r.to(ANTHROPIC).length, r.to(`${RPC}/inbox_save`).length], [200, { ok: true, read: 0, suggested: 0 }, 0, 0]);
+  r = await run('inbox-triage', { body: {}, env: AI_ENV, routes: inboxRoutes({ [ANTHROPIC]: () => reply(401, { error: { type: 'authentication_error', message: 'invalid x-api-key' } }) }) });
+  assert.equal(r.status, 502);
+  assert.match(r.data.error, /API key was refused/);
+  assert.equal(r.to(`${RPC}/inbox_save`).length, 0);
+  r = await run('inbox-triage', { body: {}, env: AI_ENV, auth: '', routes: inboxRoutes() });
+  assert.equal(r.status, 401);
+});
+
+await check('inbox connect: any staff member, gmail.readonly only, back to the Dashboard; the callback opts in with inbox_share, and a missing Gmail tick saves nothing', async () => {
+  const staff = { ...ME, admin: false };
+  let r = await run('connect', { body: { origin: ORIGIN, purpose: 'inbox' }, routes: { [`${RPC}/google_me`]: () => reply(200, staff) } });
+  assert.equal(r.status, 200, r.text);
+  const consent = new URL(r.data.url);
+  assert.equal(consent.searchParams.get('scope'), g.INBOX_SCOPES);
+  const state = consent.searchParams.get('state');
+  const ok = await callback(state, { routes: {
+    [`${RPC}/inbox_share`]: () => reply(200, true),
+    [TOKEN_URL]: () => reply(200, { access_token: 'a', refresh_token: 'new-refresh-token', scope: g.INBOX_SCOPES, id_token: idToken({}) }),
+  } });
+  assert.equal(ok.headers.get('location'), `${ORIGIN}/#/dashboard?inbox=connected`);
+  assert.equal(ok.to(`${RPC}/inbox_share`).length, 1);
+  assert.equal(ok.to(`${RPC}/calendar_share`).length, 0);
+  const no = await callback(state, { routes: {
+    [TOKEN_URL]: () => reply(200, { access_token: 'a', refresh_token: 'new-refresh-token', scope: 'openid email', id_token: idToken({}) }),
+  } });
+  assert.equal(no.headers.get('location'), `${ORIGIN}/#/dashboard?inbox=inbox_scope`);
+  assert.equal(no.to(`${RPC}/google_save`).length, 0);
+});
+
+await check('inbox helpers: parseFrom, matchSender (webmail never matches a company), parseTriage', async () => {
+  assert.deepEqual(g.parseFrom('Pat <PAT@x.example.com>'), { name: 'Pat', email: 'pat@x.example.com' });
+  assert.deepEqual(g.parseFrom('bob@y.example.com'), { name: 'bob', email: 'bob@y.example.com' });
+  assert.deepEqual(g.matchSender('someone@gmail.com', { companies: [{ id: 'c', domain: 'gmail.com' }] }), { contact_id: '', company_id: '', deal_id: '' });
+  assert.deepEqual(g.matchSender('pat@a.example.com', { contacts: [{ id: 'p', email: 'Pat@A.example.com', companyId: 'c' }], companies: [{ id: 'c', domain: 'other.example.com' }],
+    deals: [{ id: 'd1', companyId: 'c' }, { id: 'd2', companyId: 'c' }] }), { contact_id: 'p', company_id: 'c', deal_id: '' });
+  assert.deepEqual(g.parseTriage('no json'), []);
+  assert.deepEqual(g.parseTriage('[{"id":"a"},{"nope":1}, 3]'), [{ id: 'a' }]);
+});
+
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed');
 process.exit(failures ? 1 : 0);

@@ -47,6 +47,7 @@ const migration16 = await readFile(new URL('supabase/migrations/0016_pipeline_de
 const migration17 = await readFile(new URL('supabase/migrations/0017_my_list.sql', root), 'utf8');
 const migration18 = await readFile(new URL('supabase/migrations/0018_crm_objects.sql', root), 'utf8');
 const migration19 = await readFile(new URL('supabase/migrations/0019_crm_backfill.sql', root), 'utf8');
+const migration20 = await readFile(new URL('supabase/migrations/0020_inbox.sql', root), 'utf8');
 const setupAdmins = await readFile(new URL('supabase/setup-admins.sql', root), 'utf8');
 
 // The parts of a Supabase project the migration relies on. auth.uid() / auth.jwt() read the same
@@ -5306,6 +5307,12 @@ async function syncWriteCheck({ david, alice, boss, hello, early, newcomer, boar
     ],
     outreachSheet: 'https://docs.google.com/spreadsheets/d/1ExampleSyncCheckSheetId0123456789/edit#gid=0',
     myList: [{ id: uid(), user: david, text: 'Sync check line', done: true, position: 1, createdAt: '2026-10-25T00:00:00.000Z' }],
+    // The AI inbox (0020): Accept / Dismiss save the person's own row.
+    inbox: [{
+      id: uid(), user: david, messageId: 'sync-check-m1', threadId: 't1', fromName: 'Pat', fromEmail: 'pat@example.com', summary: 'Wants a demo',
+      task: 'Book a demo', due: '2026-10-28', priority: 'High', owner: david, companyId: cli, contactId: '', dealId: '', status: 'accepted', itemId: 'it-1',
+      receivedAt: '2026-10-25T01:00:00.000Z', createdAt: '2026-10-25T01:05:00.000Z',
+    }],
     calendarEvents: [
       { id: uid(), kind: 'event', title: 'Sync check conference', day: '2026-10-20', endDay: '2026-10-22', startsAt: '', endsAt: '', people: [david, alice],
         createdBy: david },
@@ -6718,6 +6725,61 @@ async function phase19(ctx) {
   return first.error ? null : ctx;
 }
 
+async function phase20(ctx) {
+  const { alice, boss } = ctx;
+  // 134. 0020 runs on top, whole, again and statement by statement, ends with its done row. Only the function adds
+  // suggestions (inbox_save, secret key), each message once; each person reads, changes and deletes only their own
+  // (admins too); Accept / Dismiss can't rewrite what Claude suggested; inbox_share needs gmail.readonly; inbox_stop
+  // clears them; nobody else may call the function-only RPCs.
+  const run = async () => db.exec(migration20).then((r) => ({ error: null, done: r.at(-1)?.rows?.[0]?.done ?? null }),
+    async (e) => { await db.exec('rollback').catch(() => {}); return { error: e.message, done: null }; });
+  await as(null);
+  const first = await run();
+  const second = await run();
+  const splitErrors = await runSplit(db, migration20, { continueOnError: true });
+  if (first.error) { check('134. 0020 runs', false, first); return null; }
+  await db.query("delete from private.google_accounts where user_id = $1", [alice]);
+  await db.query("insert into private.google_accounts (user_id, email, refresh_token, scopes) values ($1, 'alice@example.com', 't', 'openid email')", [alice]);
+  const res = {};
+  res.shareWithout = (await one('select public.inbox_share($1) as ok', [alice])).ok;
+  await db.query("update private.google_accounts set scopes = 'openid email https://www.googleapis.com/auth/gmail.readonly' where user_id = $1", [alice]);
+  res.shareWith = (await one('select public.inbox_share($1) as ok', [alice])).ok;
+  const payload = JSON.stringify([
+    { message_id: 'm1', thread_id: 't1', from_name: 'Pat', from_email: 'PAT@example.com', summary: 'Wants a demo next week', task: 'Book Pat a demo', due: '2026-12-10', priority: 'High', owner_id: alice, received_at: '2026-12-03T01:00:00Z' },
+    { message_id: 'm2', summary: 'Bad bits', priority: 'Whenever', owner_id: '00000000-0000-0000-0000-000000000000', due: 'soon' },
+    { message_id: '' },
+  ]);
+  res.added = (await one("select public.inbox_save($1, $2::jsonb, '2026-12-03T02:00:00Z') as n", [alice, payload])).n;
+  res.again = (await one("select public.inbox_save($1, $2::jsonb, '2026-12-03T01:00:00Z') as n", [alice, payload])).n;
+  res.job = await one('select public.inbox_job($1) as j', [alice]).then((r) => [r.j.on, new Date(r.j.checked_at).toISOString().slice(0, 16)]);
+  res.bad = await one("select priority, owner_id, due from public.inbox_suggestions where message_id = 'm2'");
+  await as(alice);
+  res.mine = (await rows('select message_id from public.inbox_suggestions order by message_id')).map((r) => r.message_id).join(',');
+  res.status = (await one('select public.inbox_status() as s')).s.connected;
+  res.insertOther = await db.query("insert into public.inbox_suggestions (user_id, message_id) values ($1, 'x')", [boss]).then(() => true, () => false);
+  await db.query("update public.inbox_suggestions set status = 'accepted', item_id = 'it-1', summary = 'changed', from_email = 'x@x' where message_id = 'm1'");
+  res.accepted = await one("select status, item_id, summary, from_email from public.inbox_suggestions where message_id = 'm1'");
+  res.callSave = await db.query("select public.inbox_save($1, '[]'::jsonb, now())", [alice]).then(() => true, () => false);
+  await as(boss);
+  res.adminSees = (await rows('select id from public.inbox_suggestions')).length;
+  res.adminDeletes = (await db.query('delete from public.inbox_suggestions')).affectedRows || 0;
+  await as(alice);
+  res.stop = (await one('select public.inbox_stop() as ok')).ok;
+  await as(null);
+  res.after = [(await one('select count(*)::int as n from public.inbox_suggestions where user_id = $1', [alice])).n,
+    (await one('select count(*)::int as n from private.google_accounts where user_id = $1', [alice])).n];
+  check('134. 0020: inbox suggestions are their person\'s only; only the function adds them, once per message; Accept / Dismiss keep what Claude said; '
+    + 'share needs gmail.readonly; stop clears them',
+    first.error === null && second.error === null && !splitErrors.length && first.done === 'Cortex 0020 applied'
+      && stable(res) === stable({
+        shareWithout: false, shareWith: true, added: 2, again: 0, job: [true, '2026-12-03T02:00'], bad: { priority: '', owner_id: null, due: null },
+        mine: 'm1,m2', status: true, insertOther: false,
+        accepted: { status: 'accepted', item_id: 'it-1', summary: 'Wants a demo next week', from_email: 'pat@example.com' }, callSave: false,
+        adminSees: 0, adminDeletes: 0, stop: true, after: [0, 0],
+      }), { res, splitErrors, second });
+  return ctx;
+}
+
 // An unexpected exception (e.g. a policy now raising where a check expected 0 rows) is a failure too.
 try {
   const ctx = await main();
@@ -6739,7 +6801,8 @@ try {
   const ctx17 = ctx16 && await phase17(ctx16);
   const ctx18 = ctx17 && await phase18(ctx17);
   const ctx19 = ctx18 && await phase19(ctx18);
-  if (ctx19) await syncWriteCheck(ctx19);
+  const ctx20 = ctx19 && await phase20(ctx19);
+  if (ctx20) await syncWriteCheck(ctx20);
   if (ctx6) await editorRunCheck();
 } catch (e) {
   check('the run finished without an unexpected error', false, e.message);

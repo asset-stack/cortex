@@ -100,6 +100,13 @@ reminders out of sight); check it with `select to_regclass('public.my_list');`, 
 with no company yet, a deal's company, contacts and close date; `docs/PHASE2.md` §31). Its release copes without it (the new
 fields stay off and admins see a notice naming the file), so run it whenever you can, then reload; check it with
 `select count(*) from information_schema.columns where table_name = 'deals' and column_name = 'company_id';`, which gives 1.
+**The AI inbox** (`docs/PHASE2.md` §33): run `0020_inbox.sql` (any time; check with
+`select to_regclass('public.inbox_suggestions');`), then in Supabase → Edge Functions → google → Secrets add
+`ANTHROPIC_API_KEY` (an Anthropic API key; optionally `ANTHROPIC_MODEL`), paste the updated
+`supabase/functions/google/index.ts` into the function and deploy it. In Google Cloud → OAuth consent screen → Data access,
+make sure `gmail.readonly` is listed (it already is if outreach mailboxes are connected). Each person then clicks
+**Connect Gmail** on their Dashboard.
+
 Once 0018 has run, the SuperAdmin's Cortex links every existing deal to its company and outreach contact by
 itself. `0019_crm_backfill.sql` is optional: it does the same in SQL and adds the trigger that gives Closed won on a
 prospect its contract to-do (`docs/PHASE2.md` §31). Check it with

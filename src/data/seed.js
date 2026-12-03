@@ -707,6 +707,7 @@ export function createSeed() {
   const walkthrough = state.boards.flatMap((b) => b.groups.flatMap((g) => g.items)).find((i) => i.name === 'Northside Diocese: asset register walkthrough');
   if (walkthrough) todo({ assignee: 'david', createdBy: 'david', title: walkthrough.name, start: '14:00', minutes: 60, category: 'Clients', ref: `item:${walkthrough.id}` });
   crmObjectsDemo(state);
+  inboxDemo(state);
   return state;
 }
 
@@ -763,6 +764,29 @@ function crmObjectsDemo(data) {
       { id: uid(), name: 'Priya Natarajan', role: 'Head of facilities', email: 'priya.n@example.com', phone: '', billing: false, owner: 'david', leadStatus: 'Attempted to contact', createdAt: '' },
     );
   }
+}
+
+// The AI inbox (0020, §33) in the demo: what Claude would suggest from a few of David's and Josh's emails. Added once.
+function inboxDemo(data) {
+  if (data.inboxSeeded) { data.inbox ??= []; return; }
+  data.inboxSeeded = true;
+  const byName = (n) => (data.clients || []).find((c) => c.name === n);
+  const west = byName('Westbay Council');
+  const river = byName('Riverbend Water');
+  const at = (h) => new Date(Date.now() - h * 3600e3).toISOString();
+  const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+  const row = (o) => ({ id: uid(), threadId: '', contactId: '', dealId: '', status: 'new', itemId: '', createdAt: at(0), due: '', priority: '', companyId: '', ...o, messageId: `demo-${uid()}` });
+  data.inbox = [
+    row({ user: 'david', fromName: 'Alex Taylor', fromEmail: 'alex.taylor@example.com', companyId: west?.id || '', owner: 'josh', task: 'Send Westbay the onboarding schedule',
+      summary: 'Alex wants the onboarding schedule and who from their side should attend before Thursday.', due: day(2), priority: 'High', receivedAt: at(1) }),
+    row({ user: 'david', fromName: 'Riley Shaw', fromEmail: 'riley.shaw@example.com', companyId: river?.id || '', owner: 'david', task: 'Reply to Riley with digital twin pricing',
+      summary: 'Riley asks for indicative pricing for three treatment sites and whether a pilot is possible.', due: day(3), priority: 'Medium', receivedAt: at(5),
+      dealId: (data.deals || []).find((x) => x.companyId === river?.id)?.id || '' }),
+    row({ user: 'david', fromName: 'Accounts payable', fromEmail: 'accounts.westbay@example.com', companyId: west?.id || '', owner: 'david', task: 'Resend invoice with PO number',
+      summary: 'Westbay accounts need invoice INV-1042 reissued with their PO number on it.', priority: 'Urgent', due: day(0), receivedAt: at(20) }),
+    row({ user: 'josh', fromName: 'Morgan Hale', fromEmail: 'morgan.hale@example.com', companyId: byName('Shire of Southcliff')?.id || '', owner: 'josh', task: 'Book a follow-up demo with Southcliff',
+      summary: 'Morgan liked the demo and wants a second session for their finance team next week.', priority: 'High', due: day(6), receivedAt: at(3) }),
+  ];
 }
 
 const COLLECTIONS = ['moduleAccess', 'todos', 'routines', 'payments', 'bankStatements', 'expenses', 'subscriptions', 'timeEntries', 'tools',
@@ -902,5 +926,6 @@ export function migrate(data) {
   // builds made, so a deleted one doesn't come back.
   data.routineRuns ??= data.todos.filter((t) => t.routineId).map((t) => `${t.day}|${t.routineId}|${t.assignee}`);
   crmObjectsDemo(data);
+  inboxDemo(data);
   return data;
 }

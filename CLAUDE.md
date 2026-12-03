@@ -105,6 +105,11 @@ setup steps are in `DEPLOY.md`.
   and `mergeDaily()` decides which mailboxes count from Gmail (first read done) and which from the sheet. Disconnecting,
   another account, losing the scope or the address forgets a mailbox's Gmail data (triggers in live mode, `forgetGmail`
   in the store's demo mode).
+- **The AI inbox (0020, `docs/PHASE2.md` §33)**: each person's own Gmail (connect purpose `inbox`, gmail.readonly, any
+  staff member) is read by the `google` function's `inbox-triage` for the caller only; message text is read in memory and
+  sent to Claude (Anthropic API, `ANTHROPIC_API_KEY` function secret), never stored or logged: `inbox_suggestions` keeps
+  sender, Claude's summary, the suggested task, matches and Gmail ids, private to its person (RLS `user_id = auth.uid()`).
+  The app never creates suggestions; Accept (`acceptSuggestion`) makes a board task through the board's own rules.
 - **Calendar (0009)** has no module key: `collectEntries()` (`src/lib/calendar.js`) gathers what each source already
   lets the viewer see, with that source's rule (boards: `canViewBoard`; invoices and contracts: Clients view; team events
   and Google meetings: everyone). `calendar_events` is synced (anyone adds; the creator or an admin edits and deletes).
@@ -113,7 +118,7 @@ setup steps are in `DEPLOY.md`.
   Private or Confidential one is Busy with no title. A board's calendar above its tasks (this month only, §27) is `boards.calendar`, never a name match.
   Sharing a calendar is an explicit flag (`private.google_accounts.calendar`, set only after a calendar connect, cleared
   by Stop sharing), never inferred from the stored Google scopes. Staff may use Google only to connect their calendar
-  (connect with purpose `calendar`); everything else stays admins only.
+  (connect with purpose `calendar`) and their own inbox (purpose `inbox`, §33); everything else stays admins only.
 - Automations run in the database in live mode (`contact_pipeline` trigger, `ensure_todos` and
   `generate_due_invoices` RPCs) and in `src/lib/automations.js` in demo mode. Change both together; live mode
   never creates those rows client-side. The Dashboard lists only the day's to-dos (no Carried over, §27), so

@@ -10,6 +10,7 @@ import TodoList from '@/components/work/TodoList';
 import AddTodo from '@/components/work/AddTodo';
 import WaitingTasks from '@/components/work/WaitingTasks';
 import MyList from '@/components/work/MyList';
+import Inbox from '@/components/work/Inbox';
 import DayMeetings from '@/components/work/DayMeetings';
 import PersonTasks from '@/components/work/PersonTasks';
 import NeedsAttention from '@/components/work/NeedsAttention';
@@ -109,6 +110,7 @@ export default function Dashboard() {
 
       <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
         <div className="flex min-w-0 flex-col gap-6">
+          {self && <Inbox />}
           {self && <MyList />}
           {load.waiting > 0 && <WaitingTasks rows={rows.filter((r) => r.waiting)} personId={personId} act title={self ? 'Waiting on you' : `Waiting on ${person?.name}`} />}
           <DayMeetings day={day} title={meetingsTitle} />

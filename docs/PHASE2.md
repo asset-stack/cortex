@@ -1534,3 +1534,33 @@ version that uses it. The `google` Edge Function (§9) gains the route `outreach
   photograph is retired), solid surfaces (`--surface`, `--line`), one accent (`--accent` #5b63f6), muted status pills (a
   dark veil over the status colour, 8px radius), quieter chips, fields with an accent focus ring, page titles 26/30px,
   KPI tiles as plain cards with a coloured dot. `.surface-pop`, `.kbd` and `.chip-xs` are new.
+
+## 33. 0020: the AI inbox — your own email turned into suggested tasks
+
+- **Why** (owner, 2026-12-03): "read our emails, create tasks if need be … do all now", which signs off reading message
+  bodies for this, in memory only.
+- **Connect**: anyone connects their own Gmail from the Dashboard's **Inbox** (google `connect` purpose `inbox`:
+  `openid email gmail.readonly`, include_granted_scopes, back to `#/dashboard?inbox=…`; the callback needs
+  gmail.readonly, else `inbox_scope` and nothing saved, then rpc `inbox_share` sets `private.google_accounts.inbox`).
+  **Disconnect Gmail** (rpc `inbox_stop`) deletes their suggestions and the flag; a connection kept for something else
+  stays, one only for this is removed.
+- **Read** (google `inbox-triage`, the caller's own mail only): while their Dashboard is open, on opening and every 10
+  minutes, and on **Check now**. New mail since the read mark (`inbox_checked_at`; the first time the last two days), at
+  most 15 messages, Inbox only, not Promotions / Social / Forums. Each message's text (plain, else HTML stripped, quoted
+  history cut, 4,000 characters) goes to Claude (`ANTHROPIC_API_KEY`, model `ANTHROPIC_MODEL` or `DEFAULT_MODEL`) with
+  today's date and the team; Claude answers action / fyi / ignore and, for an action, the task, a one-line summary, due,
+  priority and owner. Own mail is never sent. Only actions are saved (rpc `inbox_save`), with the sender matched to a
+  contact (email) or company (domain, never webmail) and that company's one open deal from what the caller sees
+  (`context` from the app). Then the read mark moves to the newest message read; a failure leaves it, so the mail is read
+  again next time.
+- **Kept**: sender name and address, Claude's summary, the suggested task, matches, Gmail ids (for **Open in Gmail**), when
+  it arrived. Never the subject, body, snippet or attachments, and no message text in the function's logs.
+- **Use** (`src/components/work/Inbox.jsx`, top of your own Dashboard): Accept puts the task on the owner's own page (or
+  yours, or your first Projects board; Edit picks another board, owner, due, priority), its first update says who wrote
+  and what they want, and a Clients / Deal column gets the company / deal (store `acceptSuggestion`, `boardValues`);
+  Dismiss hides it.
+- **Private**: `inbox_suggestions` RLS lets only its person read and write their rows (admins included); `inbox_protect`
+  keeps what Claude wrote; `inbox_share` / `inbox_job` / `inbox_save` are the function's (secret key).
+- **Order**: the release works before 0020 (`since: '0020_inbox.sql'`: the Inbox stays hidden); after 0020 without
+  `ANTHROPIC_API_KEY` it says what to add. The demo shows sample suggestions (`inboxDemo` in the seed).
+- **Tests**: `scripts/test-db.mjs` §134; `scripts/test-google.mjs` *inbox-…*; `scripts/test-sync.mjs` fixture.

@@ -137,6 +137,12 @@ const COLUMNS = {
   },
   // My list (0017): each person's own lines at the top of their Dashboard; only its owner reads or writes them.
   my_list: { id: 'id', user_id: 'fk', text: t, done: 'bool', position: 'int', created_at: 'ts' },
+  // The AI inbox (0020, §33): suggestions from the person's own mail. Added by the google function; the app changes
+  // status and item_id (Accept, Dismiss) and deletes.
+  inbox_suggestions: {
+    id: 'id', user_id: 'fk', message_id: t, thread_id: t, from_name: t, from_email: t, summary: t, task: t, due: 'date', priority: t,
+    owner_id: 'fk', company_id: 'fk', contact_id: 'fk', deal_id: 'fk', status: t, item_id: t, received_at: 'ts', created_at: 'ts',
+  },
   // Outreach (0007). outreach_emails is not here: the app reads it on demand (store.outreach) and never writes it.
   outreach_mailboxes: { id: 'id', name: t, addresses: 'texts', owner_id: 'fk', active: 'bool', position: 'int' },
   outreach_notes: { id: 'id', mailbox_id: 'fk', pinned: 'bool', body: t, author_id: 'fk', created_at: 'ts' },
@@ -185,6 +191,8 @@ export const TABLES = [
   // deleted takes the ones that never reached a client and leaves the others off it (0012's trigger, then set null).
   { name: 'crm_entries', key: byId, setNull: { deal_id: 'deals', user_id: 'profiles' }, since: '0012_crm_profile.sql' },
   { name: 'my_list', key: byId, since: '0017_my_list.sql' }, // after profiles; the database has only your own rows
+  // After profiles, clients, client_contacts and deals; the database has only your own rows.
+  { name: 'inbox_suggestions', key: byId, since: '0020_inbox.sql' },
   { name: 'client_tasks', key: byId, parent: ['clients', 'client_id'] },
   { name: 'billing_plans', key: byId, parent: ['clients', 'client_id'] }, // before invoices (invoices.plan_id)
   { name: 'invoices', key: byId, parent: ['clients', 'client_id'], setNull: { plan_id: 'billing_plans' } },
@@ -430,6 +438,11 @@ export function flatten(state) {
   (state.myList || []).forEach((x) => put('my_list', {
     id: x.id, user_id: x.user || null, text: x.text, done: Boolean(x.done), position: x.position ?? 0, created_at: x.createdAt,
   }));
+  (state.inbox || []).forEach((x) => put('inbox_suggestions', {
+    id: x.id, user_id: x.user || null, message_id: x.messageId, thread_id: x.threadId, from_name: x.fromName, from_email: x.fromEmail,
+    summary: x.summary, task: x.task, due: x.due, priority: x.priority, owner_id: x.owner, company_id: x.companyId, contact_id: x.contactId,
+    deal_id: x.dealId, status: x.status, item_id: x.itemId, received_at: x.receivedAt, created_at: x.createdAt,
+  }));
   (state.calendarEvents || []).forEach((x) => put('calendar_events', {
     id: x.id, kind: x.kind, title: x.title, day: x.day, end_day: x.endDay, starts_at: x.startsAt, ends_at: x.endsAt, people: x.people,
     created_by: x.createdBy,
@@ -598,6 +611,13 @@ export function assemble(rowsByTable, { me } = {}) {
     crmEntries: all('crm_entries').sort(newest('created_at')).map((x) => ({
       id: x.id, dealId: x.deal_id ?? '', clientId: x.client_id ?? '', kind: x.kind, title: x.title, body: x.body, url: x.url,
       label: x.label, happenedOn: x.happened_on ?? '', attendees: x.attendees, user: x.user_id ?? '', createdAt: x.created_at ?? '',
+    })),
+    // The AI inbox (0020): newest mail first.
+    inbox: all('inbox_suggestions').sort(newest('received_at')).map((x) => ({
+      id: x.id, user: x.user_id ?? '', messageId: x.message_id, threadId: x.thread_id, fromName: x.from_name, fromEmail: x.from_email,
+      summary: x.summary, task: x.task, due: x.due ?? '', priority: x.priority, owner: x.owner_id ?? '', companyId: x.company_id ?? '',
+      contactId: x.contact_id ?? '', dealId: x.deal_id ?? '', status: x.status || 'new', itemId: x.item_id, receivedAt: x.received_at ?? '',
+      createdAt: x.created_at ?? '',
     })),
     // In its order (position, then when it was added).
     myList: all('my_list').sort((a, b) => (a.position ?? 0) - (b.position ?? 0) || cmp(a.created_at || '', b.created_at || '') || cmp(a.id, b.id))
