@@ -7,7 +7,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { createSeed, demoMeetings, migrate } from './seed';
 import { ALL_STAGES, BOARD_SCHEMAS, WON, cleanDealPatch, hasDates, isDealTasks, isLead, leadOf, withPeople } from './boards';
 import { LIVE, supabase } from '@/data/backend/client';
-import { TABLES, assemble, diff, flatten, normalizeRow, stable } from '@/data/backend/schema';
+import { TABLES, assemble, columnsKey, diff, flatten, normalizeRow, stable } from '@/data/backend/schema';
 import { createSync } from '@/data/backend/sync';
 import { GateScreen, Spinner } from '@/components/auth/AuthGate';
 import { LEVELS, MODULES, ROLES, STAFF_DEFAULTS, canEdit, canEditBoard, canView, canViewBoard, isAdmin, isSuperadmin } from '@/lib/access';
@@ -252,6 +252,9 @@ function forgetGmail(d, mailboxId) {
 function createActions(mutate, mode) {
   // Live mode before a table's migration has run: its actions refuse (there is nowhere to save to).
   const absent = (table) => Boolean(mode.missing?.(table));
+  // Live mode before 0018 has run: companies, contacts and deals save without its columns, so what needs them refuses
+  // (prospects, contacts at no company, a deal's company, contacts, close date and lost reason).
+  const crmReady = () => !absent(columnsKey('clients')) && !absent(columnsKey('deals')) && !absent(columnsKey('client_contacts'));
   // fn runs only when the signed-in user may do it; otherwise false and nothing changes.
   const editing = (module, fn) => mutate((d) => (canEdit(d, module) ? fn(d) : false));
   const admin = (fn) => mutate((d) => (isAdmin(d) ? fn(d) : false));
@@ -805,6 +808,7 @@ function createActions(mutate, mode) {
 
     addDeal: (deal = {}) => editing('pipeline', (d) => {
       const x = newDeal(deal);
+      if (!crmReady()) Object.assign(x, { companyId: '', contactIds: [], closeDate: '', lostReason: '' }); // before 0018
       d.deals.push(x);
       return x.id;
     }),
@@ -827,6 +831,7 @@ function createActions(mutate, mode) {
         const known = new Set([...d.clients.flatMap((c) => (c.contacts || []).map((p) => p.id)), ...(d.looseContacts || []).map((p) => p.id)]);
         clean.contactIds = [...new Set((patch.contactIds || []).filter((id) => known.has(id)))];
       }
+      if (!crmReady()) ['companyId', 'contactIds', 'closeDate', 'lostReason'].forEach((k) => { delete clean[k]; });
       if (!Object.keys(clean).length) return false;
       Object.assign(x, clean);
       return true;
@@ -993,6 +998,7 @@ function createActions(mutate, mode) {
       const name = textOf(fields.name).trim();
       if (!name || !canAddCompany(d, lifecycle)) return false;
       const prospect = PROSPECT.includes(lifecycle);
+      if (prospect && !crmReady()) return false;
       const c = newClient(d, {
         name, sector: textOf(fields.sector).trim(), lastContact: '', source: fields.source,
         contact: userExists(d, fields.owner) ? fields.owner : d.me,
@@ -1019,6 +1025,7 @@ function createActions(mutate, mode) {
         out.lifecycle = patch.lifecycle;
         if (isProspect(c) && !PROSPECT.includes(patch.lifecycle) && !c.status) Object.assign(out, { status: 'Onboarding', group: 'Onboarding' });
       }
+      if (!crmReady()) ['lifecycle', 'domain', 'phone', 'city'].forEach((k) => { delete out[k]; });
       if (!Object.keys(out).length) return false;
       Object.assign(c, out);
       return true;
@@ -1038,6 +1045,7 @@ function createActions(mutate, mode) {
     addPerson: (fields = {}) => mutate((d) => {
       const company = findCompany(d, fields.companyId);
       if (fields.companyId && !company) return false;
+      if (!company && !crmReady()) return false;
       if (!canEditCompany(d, company)) return false;
       const x = cleanPerson({ owner: d.me, ...fields, owner: userExists(d, fields.owner) ? fields.owner : d.me });
       if (!x.name && !x.email) return false;
@@ -1055,6 +1063,7 @@ function createActions(mutate, mode) {
       if ('owner' in rest && !userExists(d, rest.owner)) rest.owner = '';
       const next = cleanPerson({ ...x, ...rest }, x.id);
       if (companyId !== undefined && companyId !== (from?.id || '')) {
+        if (!companyId && !crmReady()) return false;
         const to = findCompany(d, companyId);
         if ((companyId && !to) || !canEditCompany(d, to)) return false;
         if (from) from.contacts = from.contacts.filter((p) => p.id !== personId);

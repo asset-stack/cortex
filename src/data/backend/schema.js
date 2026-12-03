@@ -146,6 +146,20 @@ const COLUMNS = {
 
 const byId = (r) => String(r.id);
 
+// Columns a migration adds to existing tables (columnsSince in TABLES). Until it has run, the sync engine leaves them out
+// of every write (`<table>#columns` in missing) and the store refuses what needs them, so the release still saves the rest.
+export const CRM_0018 = {
+  file: '0018_crm_objects.sql',
+  columns: {
+    clients: ['lifecycle', 'domain', 'phone', 'city'],
+    deals: ['company_id', 'contact_ids', 'close_date', 'lost_reason'],
+    client_contacts: ['owner_id', 'lead_status', 'created_at'],
+  },
+};
+export const columnsKey = (table) => `${table}#columns`;
+/** A row without the columns its table doesn't have yet. */
+export const withoutColumns = (row, columns) => Object.fromEntries(Object.entries(row).filter(([c]) => !columns.includes(c)));
+
 // Parents before children (FK-safe insert order; deletes run in reverse).
 // update: the rows always exist (sign-up trigger, seeded org row), so the sync engine updates them in place. A
 //   change RLS refuses (a member editing org settings) then changes nothing instead of failing the batch forever.
@@ -163,9 +177,9 @@ export const TABLES = [
   { name: 'items', key: byId, parent: ['board_groups', 'group_id'] },
   { name: 'item_updates', key: byId, parent: ['items', 'item_id'] },
   { name: 'subtasks', key: byId, parent: ['items', 'item_id'] },
-  { name: 'clients', key: byId },
+  { name: 'clients', key: byId, columnsSince: CRM_0018 },
   { name: 'contacts', key: byId, setNull: { owner_id: 'profiles' } }, // before deals (deals.contact_id)
-  { name: 'deals', key: byId, setNull: { client_id: 'clients', contact_id: 'contacts', company_id: 'clients' } },
+  { name: 'deals', key: byId, setNull: { client_id: 'clients', contact_id: 'contacts', company_id: 'clients' }, columnsSince: CRM_0018 },
   { name: 'client_notes', key: byId, parent: ['clients', 'client_id'] },
   // After deals and clients. A client deleted takes its entries (on delete cascade; the store drops them too); a deal
   // deleted takes the ones that never reached a client and leaves the others off it (0012's trigger, then set null).
@@ -178,7 +192,7 @@ export const TABLES = [
   { name: 'client_access', key: byId, parent: ['clients', 'client_id'] },
   { name: 'client_usage', key: byId, parent: ['clients', 'client_id'] },
   // A contact with no company (client_id null, state.looseContacts) has no parent to wait for (optional).
-  { name: 'client_contacts', key: byId, parent: ['clients', 'client_id'], optional: true, setNull: { owner_id: 'profiles' } },
+  { name: 'client_contacts', key: byId, parent: ['clients', 'client_id'], optional: true, setNull: { owner_id: 'profiles' }, columnsSince: CRM_0018 },
   {
     name: 'client_contracts', key: byId, parent: ['clients', 'client_id'],
     setNull: { created_by: 'profiles', sent_by: 'profiles' },

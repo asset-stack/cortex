@@ -23,9 +23,11 @@ function Owner({ value, onChange }) {
 
 // A company select: the companies the viewer can add to (contacts, deals), or a new prospect by name.
 function CompanyField({ value, onChange, newName, onNewName, allowNone = true }) {
-  const { state } = useStore();
+  const { state, missing } = useStore();
   const companies = state.clients.filter((c) => canEditCompany(state, c)).sort(byName);
-  const canNew = canAddCompany(state, 'opportunity');
+  const ready = !missing.some((m) => m.endsWith('#columns')); // live, before 0018: no prospects, no contact at no company
+  const canNew = ready && canAddCompany(state, 'opportunity');
+  allowNone = allowNone && ready;
   return (
     <>
       <select className="field" aria-label="Company" value={value} onChange={(e) => onChange(e.target.value)}>

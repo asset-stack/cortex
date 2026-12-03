@@ -1490,6 +1490,9 @@ version that uses it. The `google` Edge Function (§9) gains the route `outreach
   lead in Opportunities, else an opportunity) and the outreach contact it came from as its contact; Closed won on a
   prospect gets the contract to-do (`client_contract_todo_won`, mirrored by `clientCreatedLocal` in demo mode). The demo
   does the same once (`crmObjectsDemo` in `src/data/seed.js`).
-- **Order**: run 0018 before the release that uses it (the release saves the new columns); the app live before it works
-  with it. Run 0019 after the release is live.
+- **Order**: the release went out before 0018 ran (owner, 2026-12-03), so it copes without it: `columnsSince` in `TABLES`
+  (`CRM_0018` in `schema.js`) has the sync engine's `probe()` look for the new columns, leave them out of every write
+  (`<table>#columns` in `missing`) and the store refuse what needs them (`crmReady()`: prospects, contacts at no
+  company, a deal's company, contacts, close date and lost reason); admins see the notice naming 0018. Run 0018, reload,
+  then run 0019.
 - **Tests**: `scripts/test-db.mjs` §130–133; `scripts/test-sync.mjs` *crm (0018, §31)*.

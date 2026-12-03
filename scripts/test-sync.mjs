@@ -1438,7 +1438,7 @@ await check('sync: a table whose migration hasn’t run (TABLES since) is left o
   const { sb, sync } = setup({ deals: [{ id: 'd1', name: 'D', value: 0, position: 0 }] });
   sb.failures.push({ table: 'crm_entries', method: 'select', ...NOT_FOUND, sticky: true });
   assert.deepEqual(await sync.probe(), ['crm_entries']);
-  assert.deepEqual(sb.calls.map((c) => [c.table, c.columns, c.range]), [['crm_entries', 'id', [0, 0]], ['my_list', 'id', [0, 0]]], 'one small select per since table');
+  assert.deepEqual(sb.calls.filter((c) => c.columns === 'id').map((c) => [c.table, c.columns, c.range]), [['crm_entries', 'id', [0, 0]], ['my_list', 'id', [0, 0]]], 'one small select per since table');
   sync.subscribe(() => {});
   const tables = sb.channels.at(-1).handlers.map((h) => h.filter.table);
   assert.ok(!tables.includes('crm_entries') && tables.includes('deals') && tables.length === TABLES.length - 1, 'left out of realtime');
@@ -1451,6 +1451,25 @@ await check('sync: a table whose migration hasn’t run (TABLES since) is left o
   await sync.flush();
   assert.deepEqual(sb.calls.filter((c) => c.method !== 'select').map((c) => `${c.method} ${c.table}`), ['upsert deals'], 'no writes to it');
   assert.deepEqual([sync.missing(), sync.hasPending()], [['crm_entries'], false]);
+  sync.dispose();
+});
+
+await check('sync: columns a migration adds to existing tables (0018) are left out of writes until it has run; then they save', async () => {
+  const { sb, sync } = setup({ deals: [{ id: 'd1', name: 'D', value: 0, position: 0 }] });
+  sb.failures.push({ table: 'deals', method: 'select', code: '42703', message: 'column deals.company_id does not exist', match: (c) => c.columns !== '*', sticky: true });
+  const missing = await sync.probe();
+  assert.ok(missing.includes('deals#columns') && !missing.includes('deals') && !missing.includes('clients#columns'), missing.join());
+  assert.equal(sb.calls.find((c) => c.table === 'deals' && c.columns !== '*')?.columns, 'company_id,contact_ids,close_date,lost_reason');
+  const row = { id: 'd2', name: 'D2', company_id: 'c1', contact_ids: [], close_date: null, lost_reason: '', stage: 'Demos' };
+  sync.queue([up('deals', 'd2', row)]);
+  await sync.flush();
+  const sent = sb.calls.find((c) => c.method === 'upsert' && c.table === 'deals').rows[0];
+  assert.ok(!('company_id' in sent) && !('lost_reason' in sent) && sent.stage === 'Demos', JSON.stringify(sent));
+  sb.failures.length = 0;
+  assert.ok(!(await sync.probe()).includes('deals#columns'), 'found once the migration has run');
+  sync.queue([up('deals', 'd2', { ...row, name: 'D3' })]);
+  await sync.flush();
+  assert.equal(sb.calls.filter((c) => c.method === 'upsert' && c.table === 'deals').at(-1).rows[0].company_id, 'c1');
   sync.dispose();
 });
 

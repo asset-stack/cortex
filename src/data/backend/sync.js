@@ -1,7 +1,7 @@
 // Live-mode sync engine (docs/BACKEND.md §3). The store queues row ops from diff(); this writes them to
 // Supabase in FK-safe order, retries with backoff, and streams other people's changes back over realtime.
 // Takes the client as an argument (no client.js import) so scripts/test-sync.mjs can drive it with a fake.
-import { TABLES, normalizeRow, stable } from './schema.js';
+import { TABLES, columnsKey, normalizeRow, stable, withoutColumns } from './schema.js';
 
 const DEBOUNCE_MS = 400;
 const BACKOFF_MS = [2000, 5000, 10000, 30000];
@@ -31,6 +31,7 @@ function fkColumns(table, err) {
 // PostgREST's "no such table" (its schema cache doesn't have it; Postgres's own code before PostgREST checked).
 const notFound = (err) => /^(PGRST205|42P01)$/.test(err?.code || '')
   || /could not find the table|relation "[^"]*" does not exist/i.test(err?.message || '');
+const columnMissing = (err) => /^(42703|PGRST204)$/.test(err?.code || '') || /column .* does not exist|could not find the .* column/i.test(err?.message || '');
 // Last write wins, except a later upsert never brings back a deleted row.
 const coalesce = (older, newer) => (older?.op === 'delete' && newer.op === 'upsert' ? older : newer);
 const listOf = (m, k) => { if (!m.has(k)) m.set(k, []); return m.get(k); };
@@ -220,6 +221,11 @@ export function createSync({ supabase, onStatus = () => {}, onRealtime = () => {
       }
       return {};
     }
+    // Columns a migration hasn't added yet stay out (columnsSince).
+    if (table.columnsSince && missing.has(columnsKey(table.name))) {
+      const cols = table.columnsSince.columns[table.name];
+      rows = rows.map((r) => withoutColumns(r, cols));
+    }
     const options = table.onConflict ? { onConflict: table.onConflict, ignoreDuplicates: Boolean(table.ignoreDuplicates) } : undefined;
     return supabase.from(table.name).upsert(rows, options);
   }
@@ -275,6 +281,12 @@ export function createSync({ supabase, onStatus = () => {}, onRealtime = () => {
       let error = null;
       try { ({ error } = (await supabase.from(table.name).select(pkOf(table)[0]).range(0, 0)) || {}); } catch { /* loadAll says */ }
       if (notFound(error)) missing.add(table.name); else missing.delete(table.name);
+    }));
+    // New columns on existing tables: a select of them fails with "column does not exist" until their migration runs.
+    await Promise.all(TABLES.filter((t) => t.columnsSince).map(async (table) => {
+      let error = null;
+      try { ({ error } = (await supabase.from(table.name).select(table.columnsSince.columns[table.name].join(',')).range(0, 0)) || {}); } catch { /* loadAll says */ }
+      if (columnMissing(error)) missing.add(columnsKey(table.name)); else missing.delete(columnsKey(table.name));
     }));
     return [...missing];
   }
