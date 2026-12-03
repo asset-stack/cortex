@@ -3196,6 +3196,38 @@ await check('quick add (§32): a task in plain words → name, due, priority, ow
   assert.equal(t('Call 31 Feb').due, '', 'no such day');
 });
 
+await check('morning brief (§34): overdue first, then due today, invoices, late and quiet deals, inbox; admins only for invoices', async () => {
+  const { morningBrief } = await import('../src/lib/brief.js');
+  const board = { id: 'b1', module: 'projects', name: 'Ops', owner: '', groups: [{ id: 'g', name: 'A', items: [
+    { id: 'i1', name: 'Old thing', done: false, values: { people: ['al'], due: '2026-12-01', priority: 'High' }, updates: [] },
+    { id: 'i2', name: 'Ship it', done: false, values: { people: ['al'], due: '2026-12-03' }, updates: [] },
+  ] }] };
+  const state = {
+    me: 'al', users: [{ id: 'al', name: 'Al', role: 'admin', active: true }, { id: 'st', name: 'St', role: 'staff', active: true }], moduleAccess: [],
+    boards: [board], todos: [],
+    clients: [{ id: 'c1', name: 'Co', lifecycle: 'customer', contacts: [], invoices: [{ id: 'v', status: 'Awaiting approval' }] }],
+    deals: [
+      { id: 'd1', name: 'Late deal', stage: 'Demos', contact: 'al', closeDate: '2026-11-20', value: 1 },
+      { id: 'd2', name: 'Quiet deal', stage: 'Contacted', contact: 'al', companyId: 'c1', value: 1 },
+      { id: 'd3', name: 'Won deal', stage: 'Closed won', contact: 'al', value: 1 },
+    ],
+    crmEntries: [{ dealId: 'd2', happenedOn: '2026-11-01' }],
+    inbox: [{ id: 'x', user: 'al', status: 'new' }, { id: 'y', user: 'st', status: 'new' }],
+  };
+  const lines = morningBrief(state, { today: '2026-12-03' });
+  assert.deepEqual(lines.map((l) => [l.id, l.text]), [
+    ['overdue', '1 overdue task'],
+    ['today', 'Due today: Ship it'],
+    ['invoices', '1 invoice awaiting approval'],
+    ['late:d1', 'Late deal was due to close 13 days ago'],
+    ['inbox', '1 email to turn into tasks'],
+    ['quiet', 'Quiet deal has been quiet for 32 days'],
+  ]);
+  const staff = morningBrief({ ...state, me: 'st', moduleAccess: [{ userId: 'st', module: 'pipeline', level: 'view' }] }, { today: '2026-12-03' });
+  assert.ok(!staff.some((l) => l.id === 'invoices'), 'invoices are for admins');
+  assert.deepEqual(morningBrief({ ...state, boards: [], deals: [], inbox: [], clients: [] }, { today: '2026-12-03' }), []);
+});
+
 await check('pipeline: Work in Progress has a row per client with Details (text), Status and Contact (people), no dates', async () => {
   const data = await import('../src/data/boards.js');
   const wip = data.BOARD_SCHEMAS.pipeline;

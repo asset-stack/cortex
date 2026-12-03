@@ -1564,3 +1564,13 @@ version that uses it. The `google` Edge Function (§9) gains the route `outreach
 - **Order**: the release works before 0020 (`since: '0020_inbox.sql'`: the Inbox stays hidden); after 0020 without
   `ANTHROPIC_API_KEY` it says what to add. The demo shows sample suggestions (`inboxDemo` in the seed).
 - **Tests**: `scripts/test-db.mjs` §134; `scripts/test-google.mjs` *inbox-…*; `scripts/test-sync.mjs` fixture.
+
+## 34. The morning brief and the installable app (no migration)
+
+- **Brief** (`morningBrief()` in `src/lib/brief.js`, `src/components/work/Brief.jsx` on your own Dashboard, today only):
+  up to six lines, most pressing first: your overdue tasks, what is due today, inbox suggestions waiting, invoices
+  awaiting approval (admins), your open deals past their close date, and deals quiet for 14+ days (no note, meeting or
+  link on the deal or its company, nor a last contact). Each opens where to act. Nothing stored, no AI.
+- **App**: `public/manifest.webmanifest` (standalone, dark, starts on the Dashboard), icons `icon-192.png`,
+  `icon-512.png`, `apple-touch-icon.png`, and the meta tags in `index.html`: Add to Home Screen on a phone, Install on
+  desktop Chrome or Edge. No service worker (Cortex needs the network anyway).

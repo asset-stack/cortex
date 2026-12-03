@@ -1,0 +1,54 @@
+// The morning brief (docs/PHASE2.md §34): a few lines at the top of your Dashboard saying what needs you today, from what
+// Cortex already knows. No AI, nothing stored. Pure, relative imports (scripts/test-sync.mjs runs it in Node).
+import { canView, isAdmin } from './access.js';
+import { prioritiesFor } from './work.js';
+import { companyIdOf, findCompany, isOpen, lastActivity } from './companies.js';
+
+const QUIET_DAYS = 14;
+const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 864e5);
+
+/**
+ * What needs `me` today → [{ id, tone: 'urgent' | 'warn' | 'info', text, href }], most pressing first, at most `limit`.
+ * - tasks of theirs due today, and overdue
+ * - suggestions waiting in their AI inbox
+ * - invoices awaiting approval (admins)
+ * - their open deals (or, for admins, any) with no note, meeting or link for 14 days, closing soon or past their close date
+ */
+export function morningBrief(state, { today, me = state?.me, limit = 6 } = {}) {
+  const out = [];
+  const rows = prioritiesFor(state, me, { today });
+  const dueToday = rows.filter((r) => r.due === today);
+  const overdue = rows.filter((r) => r.overdue);
+  if (overdue.length) out.push({ id: 'overdue', tone: 'urgent', text: `${overdue.length} overdue task${overdue.length === 1 ? '' : 's'}`, href: '#/dashboard' });
+  if (dueToday.length) {
+    const first = dueToday[0].item.name;
+    out.push({ id: 'today', tone: 'warn', text: dueToday.length === 1 ? `Due today: ${first}` : `${dueToday.length} tasks due today, starting with ${first}`, href: '#/dashboard' });
+  }
+  const inbox = (state.inbox || []).filter((x) => x.user === me && x.status === 'new');
+  if (inbox.length) out.push({ id: 'inbox', tone: 'info', text: `${inbox.length} email${inbox.length === 1 ? '' : 's'} to turn into tasks`, href: '#/dashboard' });
+  if (isAdmin(state, me)) {
+    const waiting = (state.clients || []).flatMap((c) => (c.invoices || []).filter((i) => i.status === 'Awaiting approval'));
+    if (waiting.length) out.push({ id: 'invoices', tone: 'warn', text: `${waiting.length} invoice${waiting.length === 1 ? '' : 's'} awaiting approval`, href: '#/clients?tab=invoices' });
+  }
+  if (canView(state, 'pipeline', me)) {
+    const last = lastActivity(state);
+    const mine = (state.deals || []).filter((d) => isOpen(d) && (d.contact === me || (isAdmin(state, me) && !d.contact)));
+    const late = mine.filter((d) => d.closeDate && d.closeDate < today);
+    late.slice(0, 2).forEach((d) => out.push({
+      id: `late:${d.id}`, tone: 'warn', text: `${d.name} was due to close ${daysBetween(d.closeDate, today)} days ago`, href: `#/pipeline/${encodeURIComponent(d.id)}`,
+    }));
+    const quiet = mine.filter((d) => !late.includes(d)).map((d) => {
+      const day = [last.deal.get(d.id), last.company.get(companyIdOf(d)), findCompany(state, companyIdOf(d))?.lastContact].filter(Boolean).sort().at(-1) || '';
+      return { d, days: day ? daysBetween(day, today) : null };
+    }).filter((x) => x.days !== null && x.days >= QUIET_DAYS).sort((a, b) => b.days - a.days);
+    if (quiet.length) {
+      const { d, days } = quiet[0];
+      out.push({
+        id: 'quiet', tone: 'info', href: quiet.length === 1 ? `#/pipeline/${encodeURIComponent(d.id)}` : '#/pipeline',
+        text: quiet.length === 1 ? `${d.name} has been quiet for ${days} days` : `${quiet.length} deals quiet for ${QUIET_DAYS}+ days, longest ${d.name} (${days})`,
+      });
+    }
+  }
+  const order = { urgent: 0, warn: 1, info: 2 };
+  return out.map((x, i) => [x, i]).sort(([a, i], [b, j]) => order[a.tone] - order[b.tone] || i - j).map(([x]) => x).slice(0, limit);
+}

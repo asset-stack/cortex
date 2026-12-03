@@ -11,6 +11,7 @@ import AddTodo from '@/components/work/AddTodo';
 import WaitingTasks from '@/components/work/WaitingTasks';
 import MyList from '@/components/work/MyList';
 import Inbox from '@/components/work/Inbox';
+import Brief from '@/components/work/Brief';
 import DayMeetings from '@/components/work/DayMeetings';
 import PersonTasks from '@/components/work/PersonTasks';
 import NeedsAttention from '@/components/work/NeedsAttention';
@@ -100,6 +101,8 @@ export default function Dashboard() {
         <DayNav offset={offset} onChange={setOffset} day={day} />
         {access.isAdmin && <PersonSwitch value={personId} onChange={(id) => setPicked(id === state.me ? '' : id)} />}
       </div>
+
+      {self && offset === 0 && <Brief />}
 
       <KpiRow items={[
         { value: load.waiting, label: 'Waiting on you', tint: '#f59e0b' },
