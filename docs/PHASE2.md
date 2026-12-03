@@ -1500,4 +1500,12 @@ version that uses it. The `google` Edge Function (§9) gains the route `outreach
   `linkCrm`, run by `CrmLinker` in `App.jsx`, live mode only), the same rules as 0019's SQL, and does it again for deals
   added since (Outreach's automation adds them with no company). 0019 is then only needed for its trigger (Closed won on a
   prospect gets the contract to-do); running it does no harm.
-- **Tests**: `scripts/test-db.mjs` §130–133; `scripts/test-sync.mjs` *crm (0018, §31)*.
+- **Import, export, last activity** (2026-12-03): Settings → Import has **CRM contacts** (`people` in
+  `src/lib/importers.js`: HubSpot / Apollo export headers, first and last name joined; the store's `importPeople`: each
+  at its company by name, a company not in Cortex yet added as a lead, a person already here by email or by name at the
+  same company skipped), opened from Contacts' **Import** (admins). Every index has **Export** (the rows and columns as
+  shown, `toCsv()` in `src/lib/csv.js`, formula-looking cells defused). Companies and Contacts show **Last activity**
+  (`lastActivity()`: the latest note, meeting or link on the company or its deals). A list keeps its tab, search,
+  filters, sort and columns while Cortex stays open (`memory`; not across reloads).
+- **Tests**: `scripts/test-db.mjs` §130–133; `scripts/test-sync.mjs` *crm (0018, §31)*, *crm: CRM contacts import*,
+  *crm: linkDealsToCompanies*.

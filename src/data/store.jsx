@@ -21,7 +21,8 @@ import { acceptedValues, boardValues, itemRef, newTaskValues, nextValues, todoFo
 import { canAddEntry, canChangeEntry, carryDealEntriesLocal, cleanEntry, dropDealEntriesLocal } from '@/lib/crm';
 import { cleanListText, listOf, placeLine } from '@/lib/myList';
 import {
-  LEAD_STATUSES, LIFECYCLES, PROSPECT, canAddCompany, canEditCompany, cleanDomain, findCompany, isProspect, linkDealsToCompanies,
+  LEAD_STATUSES, LIFECYCLES, PROSPECT, allContacts as allContactsOf, canAddCompany, canEditCompany, cleanDomain, findCompany, isProspect,
+  linkDealsToCompanies,
 } from '@/lib/companies';
 import { categoryOf } from '@/lib/timesheet';
 import { cleanTool } from '@/lib/tools';
@@ -255,6 +256,31 @@ function createActions(mutate, mode) {
   // Live mode before 0018 has run: companies, contacts and deals save without its columns, so what needs them refuses
   // (prospects, contacts at no company, a deal's company, contacts, close date and lost reason).
   const crmReady = () => !absent(columnsKey('clients')) && !absent(columnsKey('deals')) && !absent(columnsKey('client_contacts'));
+  // CRM contacts from a CSV (Settings → Import): each at its company (by name; one not in Cortex yet comes in as a lead),
+  // or none. A person already here (same email, or same name at the same company) or repeated in the file is skipped,
+  // as is one whose company the importer can't edit. False when they can add none at all.
+  const importPeople = (d, records, result) => {
+    if (!canAddCompany(d, 'lead') && !canEdit(d, 'clients')) return false;
+    const norm = (v) => String(v ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+    const seen = new Set(allContactsOf(d).flatMap((x) => [x.email && `e:${norm(x.email)}`, `n:${norm(x.name)}|${x.companyId}`]).filter(Boolean));
+    (records || []).forEach((r) => {
+      let company = r.company ? d.clients.find((c) => norm(c.name) === norm(r.company)) : null;
+      const keysOf = (cid) => [r.email && `e:${norm(r.email)}`, `n:${norm(r.name)}|${cid}`].filter(Boolean);
+      if (keysOf(company?.id || '').some((k) => seen.has(k))) { result.skipped++; return; }
+      if (!company && r.company) {
+        if (!crmReady() || !canAddCompany(d, 'lead')) { result.skipped++; return; }
+        company = newClient(d, { name: r.company.trim().replace(/\s+/g, ' '), sector: '', lastContact: '', contact: r.owner || d.me, status: '', group: '', priority: '' });
+        Object.assign(company, { lifecycle: 'lead', domain: '', phone: '', city: '' });
+        d.clients.unshift(company);
+      }
+      if ((!company && !crmReady()) || !canEditCompany(d, company)) { result.skipped++; return; }
+      const x = cleanPerson({ ...r, owner: userExists(d, r.owner) ? r.owner : d.me });
+      if (company) company.contacts.push(x); else (d.looseContacts ||= []).push(x);
+      keysOf(company?.id || '').forEach((k) => seen.add(k));
+      result.added++;
+    });
+    return true;
+  };
   // fn runs only when the signed-in user may do it; otherwise false and nothing changes.
   const editing = (module, fn) => mutate((d) => (canEdit(d, module) ? fn(d) : false));
   const admin = (fn) => mutate((d) => (isAdmin(d) ? fn(d) : false));
@@ -325,11 +351,12 @@ function createActions(mutate, mode) {
     importRecords: (kind, records, options = {}) => mutate((d) => {
       const result = { added: 0, skipped: 0 };
       const target = kind === 'tasks' ? findBoard(d, options.board) : null;
-      const module = { clients: 'clients', contacts: 'outreach', deals: 'pipeline', tasks: target?.module }[kind];
+      const module = { clients: 'clients', contacts: 'outreach', deals: 'pipeline', people: 'crm', tasks: target?.module }[kind];
       if (!module) {
         result.skipped = records?.length || 0;
         return result;
       }
+      if (kind === 'people') return importPeople(d, records, result) ? result : false;
       if (kind === 'tasks' ? !canEditBoard(d, target) : !canEdit(d, module)) return false;
       if (kind === 'clients') {
         const added = takeNew(d.clients, records, (r) => newClient(d, r), result);

@@ -132,3 +132,18 @@ export function linkDealsToCompanies(state, { newId, me = state.me } = {}) {
   });
   return open.length;
 }
+
+/** The day of the latest note, meeting or link (crm_entries) on each company (its own or its deals') and each deal:
+ *  { company: Map(id → 'YYYY-MM-DD'), deal: Map(id → 'YYYY-MM-DD') }. HubSpot's "Last activity date". */
+export function lastActivity(state) {
+  const company = new Map();
+  const deal = new Map();
+  const later = (m, k, day) => { if (k && day && (!m.has(k) || m.get(k) < day)) m.set(k, day); };
+  const deals = new Map((state.deals || []).map((d) => [d.id, d]));
+  (state.crmEntries || []).forEach((e) => {
+    const day = String(e.happenedOn || e.createdAt || '').slice(0, 10);
+    later(deal, e.dealId, day);
+    later(company, e.clientId || companyIdOf(deals.get(e.dealId)), day);
+  });
+  return { company, deal };
+}

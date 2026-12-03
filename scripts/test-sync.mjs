@@ -3141,6 +3141,35 @@ await check('crm: linkDealsToCompanies (the app\'s 0019 backfill) links every de
   assert.equal(JSON.stringify(s), before);
 });
 
+await check('crm: CRM contacts import (HubSpot export headers), CSV export, last activity', async () => {
+  const imp = await import('../src/lib/importers.js');
+  const csv = await import('../src/lib/csv.js');
+  const crm = await import('../src/lib/companies.js');
+  const file = imp.withFullName({
+    headers: ['First Name', 'Last Name', 'Email', 'Phone Number', 'Job Title', 'Company Name', 'Contact owner', 'Lead Status', 'Create Date', 'Record ID'],
+    rows: [['Pat', 'Example', 'Pat@Example.com', '0400 000 000', 'Asset manager', ' Example  Ports ', 'Josh', 'IN_PROGRESS', '2026-11-02', '1']],
+  });
+  const mapping = imp.autoMap(file.headers, 'people');
+  assert.deepEqual(Object.fromEntries(Object.entries(mapping).map(([k, i]) => [k, file.headers[i] ?? null])), {
+    name: 'Full name', email: 'Email', phone: 'Phone Number', role: 'Job Title', company: 'Company Name', owner: 'Contact owner',
+    leadStatus: 'Lead Status', created: 'Create Date',
+  });
+  const rec = imp.normalise('people', file.rows[0], mapping, { users: [{ id: 'josh', name: 'Josh' }], me: 'david', now: new Date('2026-12-03T00:00:00Z') });
+  assert.deepEqual(rec, {
+    name: 'Pat Example', email: 'pat@example.com', phone: '0400 000 000', role: 'Asset manager', company: 'Example Ports', owner: 'josh',
+    leadStatus: 'Connected', createdAt: imp.toIso('2026-11-02'),
+  });
+  assert.deepEqual(['NEW', 'Attempted to contact', 'OPEN_DEAL', 'UNQUALIFIED', 'BAD_TIMING', 'whatever', ''].map((v) => imp.normalise('people',
+    ['X', v], { name: 0, leadStatus: 1 }).leadStatus), ['New', 'Attempted to contact', 'Open deal', 'Unqualified', 'Bad timing', '', '']);
+  assert.equal(csv.toCsv([['Name', 'Note'], ['A, B', 'say "hi"'], ['=SUM(1)', -5], [null, '+61 400']]),
+    'Name,Note\r\n"A, B","say ""hi"""\r\n\'=SUM(1),-5\r\n,\'+61 400');
+  const last = crm.lastActivity({
+    deals: [{ id: 'd1', companyId: 'c1' }],
+    crmEntries: [{ dealId: 'd1', happenedOn: '2026-11-01' }, { clientId: 'c1', createdAt: '2026-10-05T03:00:00Z' }, { dealId: 'd1', createdAt: '2026-11-20T00:00:00Z' }],
+  });
+  assert.deepEqual([last.company.get('c1'), last.deal.get('d1')], ['2026-11-20', '2026-11-20']);
+});
+
 await check('pipeline: Work in Progress has a row per client with Details (text), Status and Contact (people), no dates', async () => {
   const data = await import('../src/data/boards.js');
   const wip = data.BOARD_SCHEMAS.pipeline;

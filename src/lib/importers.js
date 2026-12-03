@@ -10,7 +10,7 @@ import { localYmd } from '@/lib/format';
 // even from a field that also wants it. Aliases are header spellings, most likely first.
 const field = (key, label, type, aliases, extra) => ({ key, label, type, aliases, ...extra });
 const NAME = { required: true };
-const CREATED = ['created', 'created date', 'created at', 'date created', 'date added'];
+const CREATED = ['created', 'created date', 'created at', 'date created', 'date added', 'create date'];
 const NOTES = ['notes', 'note', 'comments', 'description', 'details'];
 
 export const FIELDS = {
@@ -44,6 +44,18 @@ export const FIELDS = {
     field('stage', 'Stage', 'text', ['stage', 'lifecycle stage', 'pipeline stage']),
     field('status', 'Status', 'text', ['status', 'email status', 'outreach status']),
     field('last', 'Last contact', 'ts', ['last contact', 'last contacted', 'last activity', 'last touch', 'last email']),
+    field('created', 'Created', 'ts', CREATED),
+  ],
+  // CRM contacts (0018, §31): people at companies, as in a HubSpot or Apollo export. A company not in Cortex yet comes in
+  // as a lead.
+  people: [
+    field('name', 'Name', 'text', ['name', 'full name', 'contact name', 'contact', 'person'], NAME),
+    field('email', 'Email', 'text', ['email', 'email address', 'work email', 'contact email']),
+    field('phone', 'Phone', 'text', ['phone', 'phone number', 'mobile', 'mobile phone', 'mobile phone number', 'direct phone', 'work phone', 'telephone']),
+    field('role', 'Job title', 'text', ['job title', 'title', 'role', 'position']),
+    field('company', 'Company', 'text', ['company name', 'company', 'organisation', 'organization', 'account', 'account name', 'associated company']),
+    field('owner', 'Owner', 'user', ['contact owner', 'owner', 'assigned to', 'account manager']),
+    field('leadStatus', 'Lead status', 'text', ['lead status', 'status']),
     field('created', 'Created', 'ts', CREATED),
   ],
   deals: [
@@ -287,6 +299,19 @@ function dealStage(v) {
 }
 
 // A Lead as written ("LYCO", "Co-pitched", "Partner" → lyco; "AssetStack", "Direct" → assetstack), else none.
+// HubSpot's lead statuses, as Cortex keeps them (src/lib/companies.js LEAD_STATUSES), from their usual spellings.
+function leadStatusOf(v) {
+  const w = words(v);
+  if (!w) return '';
+  if (/^(new|open)$/.test(w)) return 'New';
+  if (/attempt/.test(w)) return 'Attempted to contact';
+  if (/connect|in progress|working/.test(w)) return 'Connected';
+  if (/deal/.test(w)) return 'Open deal';
+  if (/unqualif|not interested|disqualif/.test(w)) return 'Unqualified';
+  if (/timing|later|nurture/.test(w)) return 'Bad timing';
+  return '';
+}
+
 function leadSource(v) {
   const s = norm(v);
   const exact = Object.keys(LEADS).find((k) => k === s.replace(/\s/g, '') || norm(LEADS[k].label) === s);
@@ -400,6 +425,11 @@ export function normalise(kind, row, mapping, { users = [], me = '', board, now 
       return {
         name, org: get('org'), email: emailOf(get('email')), stage: contactStage(get('stage')), status: contactStatus(get('status')),
         last: toIso(get('last')) || created || now.toISOString(),
+      };
+    case 'people':
+      return {
+        name, email: emailOf(get('email')), phone: get('phone'), role: get('role'), company: get('company').replace(/\s+/g, ' '),
+        owner: owner('owner') || me, leadStatus: leadStatusOf(get('leadStatus')), createdAt: created || now.toISOString(),
       };
     case 'deals':
       return {

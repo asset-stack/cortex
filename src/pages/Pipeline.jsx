@@ -29,6 +29,8 @@ const LEAD_FILTER = [
   ...Object.entries(LEADS).map(([id, l]) => ({ id, label: l.label, icon: (p) => <LeadIcon lead={id} decorative {...p} /> })),
 ];
 const STAGE_TINT = { [WON]: 'rgba(31,191,134,.22)', [LOST]: 'rgba(226,68,92,.16)' };
+// The Board or Table layout, kept while Cortex stays open.
+const LAYOUT = { view: 'board' };
 const sum = (list, f = (d) => Number(d.value) || 0) => list.reduce((t, d) => t + f(d), 0);
 
 export default function Pipeline({ sub }) {
@@ -91,7 +93,7 @@ function PipelineIndex() {
   const users = useUsers();
   const access = useAccess();
   const editable = access.canEdit('pipeline');
-  const [view, setView] = useState('board');
+  const [view, setView] = useState(() => LAYOUT.view);
   const [lead, setLead] = useState('');
   const [owner, setOwner] = useState('');
   const [over, setOver] = useState(null);
@@ -115,7 +117,7 @@ function PipelineIndex() {
       id: 'name', label: 'Deal name', fixed: true, get: (d) => d.name,
       render: (d) => <a href={href(d.id)} className="flex min-w-[180px] items-center gap-2"><LeadIcon lead={leadOf(d)} className="shrink-0" /><span className="hover:underline">{d.name}</span></a>,
     },
-    { id: 'stage', label: 'Deal stage', get: (d) => ALL_STAGES.indexOf(dealStage(d)), render: (d) => <span className="whitespace-nowrap rounded-full chip px-2.5 py-1 text-[12px]">{dealStage(d)}</span> },
+    { id: 'stage', label: 'Deal stage', get: (d) => ALL_STAGES.indexOf(dealStage(d)), text: dealStage, render: (d) => <span className="whitespace-nowrap rounded-full chip px-2.5 py-1 text-[12px]">{dealStage(d)}</span> },
     { id: 'amount', label: 'Amount', get: (d) => Number(d.value) || 0, render: (d) => <span className="font-bold tnum">{compactMoney(d.value)}</span> },
     { id: 'close', label: 'Close date', get: (d) => d.closeDate, render: (d) => (d.closeDate ? <span className="whitespace-nowrap">{shortDate(d.closeDate)}</span> : <span className="dimmer">—</span>) },
     { id: 'owner', label: 'Deal owner', get: (d) => users[d.contact]?.name || '', render: (d) => <OwnerCell userId={d.contact} /> },
@@ -123,6 +125,7 @@ function PipelineIndex() {
       id: 'company', label: 'Company', get: (d) => findCompany(state, companyIdOf(d))?.name || '',
       render: (d) => { const c = findCompany(state, companyIdOf(d)); return c ? <a href={`#/companies/${encodeURIComponent(c.id)}`} className="hover:underline">{c.name}</a> : <span className="dimmer">—</span>; },
     },
+    { id: 'lead', label: 'Lead', hidden: true, get: (d) => leadOf(d), text: (d) => LEADS[leadOf(d)]?.label || '', render: (d) => (leadOf(d) ? LEADS[leadOf(d)].label : <span className="dimmer">—</span>) },
     { id: 'weighted', label: 'Weighted amount', hidden: true, get: weighted, render: (d) => <span className="tnum">{compactMoney(weighted(d))}</span> },
     { id: 'priority', label: 'Priority', hidden: true, get: (d) => d.priority, render: (d) => <span className={cn('rounded-full px-2 text-[11px] font-bold', PRIORITY_BG[d.priority])}>{d.priority}</span> },
     { id: 'next', label: 'Next step', hidden: true, get: (d) => d.next, render: (d) => d.next || <span className="dimmer">—</span> },
@@ -138,13 +141,13 @@ function PipelineIndex() {
         { value: compactMoney(sum(won)), label: `Won (${won.length})`, tint: '#f59e0b' },
       ]} />
       <div className="mt-6 flex flex-wrap items-center gap-2">
-        <Segmented label="Layout" value={view} onChange={setView} options={[{ id: 'board', label: 'Board', icon: Columns3 }, { id: 'table', label: 'Table', icon: List }]} />
+        <Segmented label="Layout" value={view} onChange={(v) => { LAYOUT.view = v; setView(v); }} options={[{ id: 'board', label: 'Board', icon: Columns3 }, { id: 'table', label: 'Table', icon: List }]} />
         <Segmented label="Lead" options={LEAD_FILTER} value={lead} onChange={setLead} />
         <Segmented label="Owner" options={ownerOptions} value={owner} onChange={setOwner} />
       </div>
       {view === 'table' ? (
         <div className="mt-2">
-          <IndexTable rows={shown} columns={columns} noun="deals" searchLabel="Search deals or companies"
+          <IndexTable memory="deals" rows={shown} columns={columns} noun="deals" searchLabel="Search deals or companies"
             views={[{ id: 'all', label: 'All deals' }, { id: 'open', label: 'Open', filter: isOpen }, { id: 'won', label: 'Closed won', filter: (d) => dealStage(d) === WON }, { id: 'lost', label: 'Closed lost', filter: (d) => dealStage(d) === LOST }]}
             filters={[
               { id: 'stage', label: 'Stage', options: ALL_STAGES.map((s) => ({ value: s, label: s })), test: (d, v) => dealStage(d) === v },

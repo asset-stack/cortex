@@ -59,3 +59,14 @@ export function readCsv(text, options) {
   const [head = [], ...data] = rows;
   return { headers: head.map((h) => h.trim()), rows: data };
 }
+
+/** Rows of cells → CSV text (RFC 4180: quotes where needed, CRLF). A cell that would start a spreadsheet formula
+ *  (= + - @) gets a leading apostrophe, so opening the file never runs one. */
+export function toCsv(rows) {
+  const cell = (v) => {
+    let s = v == null ? '' : String(v);
+    if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = `'${s}`;
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  return rows.map((r) => r.map(cell).join(',')).join('\r\n');
+}

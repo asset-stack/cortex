@@ -1,12 +1,42 @@
 // A HubSpot-style index (docs/PHASE2.md §31): view tabs, search, filters, a table with sortable columns you can show
 // and hide, row selection with bulk actions, and pages of 50. Used by Contacts, Companies and the Pipeline's table.
 import { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Columns3, SlidersHorizontal } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Columns3, Download, SlidersHorizontal } from 'lucide-react';
 import { Popover, SearchField } from '@/components/ui';
 import { search, sortRows } from '@/lib/companies';
+import { toCsv } from '@/lib/csv';
+import { localYmd } from '@/lib/format';
 import { cn } from '@/lib/cn';
 
 const PAGE = 50;
+
+// Each list's view tab, search, filters, sort and columns while Cortex stays open (`memory` names the list), so going
+// into a record and back finds it as it was. Not kept across reloads.
+const MEMORY = new Map();
+function useRemembered(memory, key, initial) {
+  const [value, setValue] = useState(() => {
+    const saved = memory && MEMORY.get(memory);
+    return saved && key in saved ? saved[key] : (typeof initial === 'function' ? initial() : initial);
+  });
+  const set = (v) => setValue((old) => {
+    const next = typeof v === 'function' ? v(old) : v;
+    if (memory) MEMORY.set(memory, { ...MEMORY.get(memory), [key]: next });
+    return next;
+  });
+  return [value, set];
+}
+
+/** Download `rows` as a CSV file named `<noun>-<today>.csv`, one column per shown column (its `text`, else `get`). */
+function exportCsv(rows, columns, noun) {
+  const head = columns.map((c) => c.label);
+  const body = rows.map((r) => columns.map((c) => (c.text ? c.text(r) : c.get ? c.get(r) : '')));
+  const href = URL.createObjectURL(new Blob([`\uFEFF${toCsv([head, ...body])}`], { type: 'text/csv;charset=utf-8' }));
+  const a = Object.assign(document.createElement('a'), { href, download: `${noun.replace(/\s+/g, '-')}-${localYmd()}.csv` });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 1000);
+}
 
 /**
  * columns: [{ id, label, get (row → sort value), render (row → cell), hidden (off until chosen), fixed (always on),
@@ -15,17 +45,17 @@ const PAGE = 50;
  * filters: [{ id, label, options: [{ value, label }], test (row, value) → bool }], selects next to the search.
  * bulk: (selectedRows, clear) → buttons shown while rows are selected.
  */
-export default function IndexTable({ rows, columns, views = [], filters = [], textOf, searchLabel = 'Search', noun = 'records', bulk, empty }) {
-  const [view, setView] = useState(views[0]?.id || '');
-  const [q, setQ] = useState('');
-  const [chosen, setChosen] = useState({}); // filter id → value
-  const [sort, setSort] = useState({ id: '', dir: 'asc' });
-  const [shown, setShown] = useState(() => new Set(columns.filter((c) => !c.hidden).map((c) => c.id)));
+export default function IndexTable({ rows, columns, views = [], filters = [], textOf, searchLabel = 'Search', noun = 'records', bulk, empty, memory }) {
+  const [view, setView] = useRemembered(memory, 'view', views[0]?.id || '');
+  const [q, setQ] = useRemembered(memory, 'q', '');
+  const [chosen, setChosen] = useRemembered(memory, 'filters', {}); // filter id → value
+  const [sort, setSort] = useRemembered(memory, 'sort', { id: '', dir: 'asc' });
+  const [shown, setShown] = useRemembered(memory, 'columns', () => new Set(columns.filter((c) => !c.hidden).map((c) => c.id)));
+  const [showFilters, setShowFilters] = useRemembered(memory, 'showFilters', false);
   const [selected, setSelected] = useState(() => new Set());
   const [page, setPage] = useState(0);
   const [colAnchor, setColAnchor] = useState(null);
   const [colsOpen, setColsOpen] = useState(false);
-  const [showFilters, setShowFilters] = useState(false);
 
   const list = useMemo(() => {
     const v = views.find((x) => x.id === view);
@@ -69,6 +99,10 @@ export default function IndexTable({ rows, columns, views = [], filters = [], te
         <button type="button" ref={setColAnchor} onClick={() => setColsOpen((o) => !o)} aria-expanded={colsOpen}
           className="inline-flex h-10 items-center gap-1.5 rounded-full chip px-4 text-[13px] font-semibold">
           <Columns3 className="h-4 w-4" aria-hidden="true" />Edit columns
+        </button>
+        <button type="button" onClick={() => exportCsv(list, visible, noun)} disabled={!list.length}
+          className="inline-flex h-10 items-center gap-1.5 rounded-full chip px-4 text-[13px] font-semibold disabled:opacity-50">
+          <Download className="h-4 w-4" aria-hidden="true" />Export
         </button>
         <Popover anchor={colAnchor} open={colsOpen} onClose={() => setColsOpen(false)} width={230} align="right">
           <div className="p-2">

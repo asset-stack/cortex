@@ -15,7 +15,8 @@ import { Links, NextSteps, Timeline } from '@/components/crm/Profile';
 import LeadIcon from '@/components/LeadIcon';
 import { CLIENT_SECTIONS, ClientSection } from '@/pages/clients/ClientsTab';
 import {
-  LIFECYCLES, PROSPECT, allContacts, canAddCompany, canEditCompany, dealsOfCompany, findCompany, isCustomer, isOpen, isProspect, lifecycleOf,
+  LIFECYCLES, PROSPECT, allContacts, canAddCompany, canEditCompany, dealsOfCompany, findCompany, isCustomer, isOpen, isProspect, lastActivity,
+  lifecycleOf,
 } from '@/lib/companies';
 import { useAccess } from '@/lib/access';
 import { compactMoney, shortDate } from '@/lib/format';
@@ -34,11 +35,17 @@ function CompanyIndex() {
   const [adding, setAdding] = useState(false);
   const [confirm, setConfirm] = useState(null);
   const canAdd = canAddCompany(state, 'lead') || canAddCompany(state, 'customer');
-  const rows = useMemo(() => state.clients.map((c) => {
-    const deals = dealsOfCompany(state, c.id);
-    const open = deals.filter(isOpen);
-    return { ...c, contactsCount: (c.contacts || []).length, openDeals: open.length, openValue: open.reduce((t, d) => t + (Number(d.value) || 0), 0) };
-  }), [state]);
+  const rows = useMemo(() => {
+    const last = lastActivity(state);
+    return state.clients.map((c) => {
+      const deals = dealsOfCompany(state, c.id);
+      const open = deals.filter(isOpen);
+      return {
+        ...c, contactsCount: (c.contacts || []).length, openDeals: open.length, openValue: open.reduce((t, d) => t + (Number(d.value) || 0), 0),
+        lastDay: [last.company.get(c.id), c.lastContact].filter(Boolean).sort().at(-1) || '',
+      };
+    });
+  }, [state]);
   const userOptions = state.users.filter((u) => u.active !== false).map((u) => ({ value: u.id, label: u.name }));
 
   const columns = [
@@ -55,15 +62,16 @@ function CompanyIndex() {
       ),
     },
     { id: 'owner', label: 'Company owner', get: (r) => users[r.contact]?.name || '', render: (r) => <OwnerCell userId={r.contact} /> },
-    { id: 'lifecycle', label: 'Lifecycle stage', get: (r) => Object.keys(LIFECYCLES).indexOf(lifecycleOf(r)), render: (r) => <LifecyclePill company={r} /> },
+    { id: 'lifecycle', label: 'Lifecycle stage', get: (r) => Object.keys(LIFECYCLES).indexOf(lifecycleOf(r)), text: (r) => LIFECYCLES[lifecycleOf(r)].label, render: (r) => <LifecyclePill company={r} /> },
     { id: 'industry', label: 'Industry', get: (r) => r.sector, render: (r) => r.sector || <span className="dimmer">—</span> },
     { id: 'city', label: 'City', get: (r) => r.city, render: (r) => r.city || <span className="dimmer">—</span> },
     { id: 'phone', label: 'Phone', hidden: true, get: (r) => r.phone, render: (r) => r.phone || <span className="dimmer">—</span> },
     { id: 'contacts', label: 'Contacts', get: (r) => r.contactsCount, render: (r) => <span className="tnum">{r.contactsCount}</span> },
     { id: 'deals', label: 'Open deals', get: (r) => r.openDeals, render: (r) => <span className="tnum">{r.openDeals}</span> },
     { id: 'value', label: 'Open deal value', get: (r) => r.openValue, render: (r) => <span className="font-bold tnum">{r.openValue ? compactMoney(r.openValue) : '—'}</span> },
-    { id: 'lead', label: 'Lead', hidden: true, get: (r) => leadOf(r), render: (r) => (leadOf(r) ? LEADS[leadOf(r)].label : <span className="dimmer">—</span>) },
-    { id: 'last', label: 'Last contacted', hidden: true, get: (r) => r.lastContact, render: (r) => (r.lastContact ? shortDate(r.lastContact) : <span className="dimmer">—</span>) },
+    { id: 'lead', label: 'Lead', hidden: true, get: (r) => leadOf(r), text: (r) => LEADS[leadOf(r)]?.label || '', render: (r) => (leadOf(r) ? LEADS[leadOf(r)].label : <span className="dimmer">—</span>) },
+    { id: 'domain', label: 'Domain', hidden: true, get: (r) => r.domain, render: (r) => r.domain || <span className="dimmer">—</span> },
+    { id: 'last', label: 'Last activity', get: (r) => r.lastDay, render: (r) => (r.lastDay ? <span className="whitespace-nowrap">{shortDate(r.lastDay)}</span> : <span className="dimmer">—</span>) },
   ];
   const views = [
     { id: 'all', label: 'All companies' },
@@ -100,7 +108,7 @@ function CompanyIndex() {
     <div>
       <PageHeader title="Companies" action={canAdd ? 'Create company' : undefined} onAction={() => setAdding(true)} />
       <div className="mt-6">
-        <IndexTable rows={rows} columns={columns} views={views} filters={filters} noun="companies" searchLabel="Search name, domain, industry or city"
+        <IndexTable memory="companies" rows={rows} columns={columns} views={views} filters={filters} noun="companies" searchLabel="Search name, domain, industry or city"
           textOf={(r) => [r.name, r.domain, r.sector, r.city, r.phone].join(' ')} bulk={bulk} />
       </div>
       <CreateCompany open={adding} onClose={() => setAdding(false)} onCreated={(id) => { window.location.hash = `/companies/${encodeURIComponent(id)}`; }} />

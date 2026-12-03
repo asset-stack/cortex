@@ -4,14 +4,18 @@ import { useStore, useUsers } from '@/data/store';
 import { BOARD_SCHEMAS } from '@/data/boards';
 import { useAccess } from '@/lib/access';
 import { boardHref, boardTitle, findBoard } from '@/lib/boards';
+import { hashParam } from '@/lib/router';
 import { Segmented } from '@/components/ui';
 import { readCsv } from '@/lib/csv';
 import { autoMap, fieldsFor, normalise, withFullName } from '@/lib/importers';
 import { compactMoney, shortDate } from '@/lib/format';
 import { cn } from '@/lib/cn';
 
-const KINDS = [{ id: 'clients', label: 'Clients' }, { id: 'contacts', label: 'Contacts' }, { id: 'deals', label: 'Deals' }, { id: 'tasks', label: 'Board tasks' }];
-const OPEN_ROUTE = { clients: 'clients', contacts: 'outreach', deals: 'pipeline' };
+const KINDS = [
+  { id: 'clients', label: 'Clients' }, { id: 'people', label: 'CRM contacts' }, { id: 'contacts', label: 'Outreach contacts' },
+  { id: 'deals', label: 'Deals' }, { id: 'tasks', label: 'Board tasks' },
+];
+const OPEN_ROUTE = { clients: 'clients', people: 'contacts', contacts: 'outreach', deals: 'pipeline' };
 const NEW_GROUP = '__new';
 
 // A preview cell: tasks keep board fields under `values`; a client's key contact, email and phone are its first
@@ -31,7 +35,7 @@ function cellText(kind, rec, f, users) {
 export default function Import() {
   const { state, actions } = useStore();
   const users = useUsers();
-  const [kind, setKind] = useState('clients');
+  const [kind, setKind] = useState(() => (KINDS.some((k) => k.id === hashParam('kind')) ? hashParam('kind') : 'clients')); // #/settings?tab=import&kind=people
   const access = useAccess();
   const targets = state.boards.filter((b) => access.canEditBoard(b)); // boards tasks can be imported into
   const [picked, setPicked] = useState('');

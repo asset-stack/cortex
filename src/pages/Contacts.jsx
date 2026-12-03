@@ -1,6 +1,6 @@
 // Contacts (docs/PHASE2.md §31): HubSpot's contacts index (#/contacts) and a contact's record (#/contacts/<id>).
 import { useMemo, useState } from 'react';
-import { Briefcase, CalendarDays, Mail, Phone, StickyNote, Trash2 } from 'lucide-react';
+import { Briefcase, CalendarDays, Mail, Phone, Plus, StickyNote, Trash2, Upload } from 'lucide-react';
 import { useStore, useUsers } from '@/data/store';
 import { dealStage } from '@/data/boards';
 import { ConfirmModal, PageHeader } from '@/components/ui';
@@ -12,7 +12,8 @@ import {
 } from '@/components/crm/Record';
 import { Links, NextSteps, Timeline } from '@/components/crm/Profile';
 import {
-  LEAD_STATUSES, LIFECYCLES, allContacts, canAddCompany, canEditCompany, dealOrg, dealsOfContact, findCompany, findContact, lifecycleOf,
+  LEAD_STATUSES, LIFECYCLES, allContacts, canAddCompany, canEditCompany, dealOrg, dealsOfContact, findCompany, findContact, lastActivity,
+  lifecycleOf,
 } from '@/lib/companies';
 import { useAccess } from '@/lib/access';
 import { compactMoney, shortDate } from '@/lib/format';
@@ -25,19 +26,26 @@ export default function Contacts({ sub }) {
 
 function ContactIndex() {
   const { state, actions } = useStore();
+  const access = useAccess();
   const users = useUsers();
   const [adding, setAdding] = useState(false);
   const [confirm, setConfirm] = useState(null); // rows to delete
   const canAdd = canAddCompany(state, 'lead');
-  const rows = useMemo(() => allContacts(state).map((x) => {
-    const company = findCompany(state, x.companyId);
-    return { ...x, company, deals: dealsOfContact(state, x.id).length };
-  }), [state]);
+  const rows = useMemo(() => {
+    const last = lastActivity(state);
+    return allContacts(state).map((x) => {
+      const company = findCompany(state, x.companyId);
+      const deals = dealsOfContact(state, x.id);
+      // Its company's latest activity, or its deals'.
+      const lastDay = [company && last.company.get(company.id), ...deals.map((d) => last.deal.get(d.id))].filter(Boolean).sort().at(-1) || '';
+      return { ...x, company, deals: deals.length, lastDay };
+    });
+  }, [state]);
   const userOptions = state.users.filter((u) => u.active !== false).map((u) => ({ value: u.id, label: u.name }));
 
   const columns = [
     {
-      id: 'name', label: 'Name', fixed: true, get: (r) => r.name || r.email,
+      id: 'name', label: 'Name', fixed: true, get: (r) => r.name || r.email, text: (r) => r.name,
       render: (r) => (
         <a href={href(r.id)} className="flex min-w-[200px] items-center gap-2.5">
           <Monogram name={r.name || r.email} size={32} color="#0ea5e9" />
@@ -56,7 +64,8 @@ function ContactIndex() {
     { id: 'lead', label: 'Lead status', get: (r) => r.leadStatus, render: (r) => <LeadStatusPill value={r.leadStatus} /> },
     { id: 'lifecycle', label: 'Lifecycle stage', get: (r) => (r.company ? LIFECYCLES[lifecycleOf(r.company)].label : 'Lead'), render: (r) => <LifecyclePill company={r.company} value={r.company ? undefined : 'lead'} /> },
     { id: 'deals', label: 'Deals', hidden: true, get: (r) => r.deals, render: (r) => <span className="tnum">{r.deals}</span> },
-    { id: 'billing', label: 'Billing', hidden: true, get: (r) => (r.billing ? 1 : 0), render: (r) => (r.billing ? 'Billing' : '') },
+    { id: 'billing', label: 'Billing', hidden: true, get: (r) => (r.billing ? 1 : 0), text: (r) => (r.billing ? 'Yes' : ''), render: (r) => (r.billing ? 'Billing' : '') },
+    { id: 'last', label: 'Last activity', get: (r) => r.lastDay, render: (r) => (r.lastDay ? <span className="whitespace-nowrap">{shortDate(r.lastDay)}</span> : <span className="dimmer">—</span>) },
     { id: 'created', label: 'Create date', hidden: true, get: (r) => r.createdAt, render: (r) => (r.createdAt ? shortDate(r.createdAt.slice(0, 10)) : <span className="dimmer">—</span>) },
   ];
   const views = [
@@ -94,9 +103,15 @@ function ContactIndex() {
   };
   return (
     <div>
-      <PageHeader title="Contacts" action={canAdd ? 'Create contact' : undefined} onAction={() => setAdding(true)} />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <PageHeader title="Contacts" />
+        <div className="flex items-center gap-2">
+          {access.isAdmin && <a href="#/settings?tab=import&kind=people" className="inline-flex h-11 items-center gap-2 rounded-full chip px-5 font-semibold"><Upload className="h-4 w-4" aria-hidden="true" />Import</a>}
+          {canAdd && <button type="button" onClick={() => setAdding(true)} className="btn-primary inline-flex h-11 items-center gap-2 rounded-full px-5 font-semibold"><Plus className="h-4 w-4" aria-hidden="true" />Create contact</button>}
+        </div>
+      </div>
       <div className="mt-6">
-        <IndexTable rows={rows} columns={columns} views={views} filters={filters} noun="contacts" searchLabel="Search name, email, company or phone"
+        <IndexTable memory="contacts" rows={rows} columns={columns} views={views} filters={filters} noun="contacts" searchLabel="Search name, email, company or phone"
           textOf={(r) => [r.name, r.email, r.phone, r.role, r.company?.name].join(' ')} bulk={bulk} />
       </div>
       <CreateContact open={adding} onClose={() => setAdding(false)} onCreated={(id) => { window.location.hash = `/contacts/${encodeURIComponent(id)}`; }} />
