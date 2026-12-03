@@ -708,6 +708,7 @@ export function createSeed() {
   if (walkthrough) todo({ assignee: 'david', createdBy: 'david', title: walkthrough.name, start: '14:00', minutes: 60, category: 'Clients', ref: `item:${walkthrough.id}` });
   crmObjectsDemo(state);
   inboxDemo(state);
+  rulesDemo(state);
   return state;
 }
 
@@ -786,6 +787,22 @@ function inboxDemo(data) {
       summary: 'Westbay accounts need invoice INV-1042 reissued with their PO number on it.', priority: 'Urgent', due: day(0), receivedAt: at(20) }),
     row({ user: 'josh', fromName: 'Morgan Hale', fromEmail: 'morgan.hale@example.com', companyId: byName('Shire of Southcliff')?.id || '', owner: 'josh', task: 'Book a follow-up demo with Southcliff',
       summary: 'Morgan liked the demo and wants a second session for their finance team next week.', priority: 'High', due: day(6), receivedAt: at(3) }),
+  ];
+}
+
+// Automation rules (0021, §35) in the demo: three to show how they work. Added once.
+function rulesDemo(data) {
+  if (data.rulesSeeded) { data.rules ??= []; return; }
+  data.rulesSeeded = true;
+  const clientsBoard = (data.boards || []).find((b) => b.module === 'clients' && !b.owner);
+  const at = new Date().toISOString();
+  data.rules = [
+    { id: uid(), name: 'Prep every demo', trigger: 'deal_stage', match: 'Demos', sourceBoard: '', boardId: DEAL_TASKS_BOARD, task: 'Prepare demo for {deal}',
+      owner: 'record', dueIn: 2, priority: 'High', active: true, createdBy: 'david', createdAt: at },
+    { id: uid(), name: 'Ask why we lost', trigger: 'deal_stage', match: 'Closed lost', sourceBoard: '', boardId: DEAL_TASKS_BOARD, task: 'Ask {company} for feedback',
+      owner: 'record', dueIn: 7, priority: 'Low', active: true, createdBy: 'david', createdAt: at },
+    ...(clientsBoard ? [{ id: uid(), name: 'Kick off new customers', trigger: 'company_lifecycle', match: 'customer', sourceBoard: '', boardId: clientsBoard.id,
+      task: 'Kick-off call with {company}', owner: 'record', dueIn: 3, priority: 'High', active: true, createdBy: 'david', createdAt: at }] : []),
   ];
 }
 
@@ -927,5 +944,6 @@ export function migrate(data) {
   data.routineRuns ??= data.todos.filter((t) => t.routineId).map((t) => `${t.day}|${t.routineId}|${t.assignee}`);
   crmObjectsDemo(data);
   inboxDemo(data);
+  rulesDemo(data);
   return data;
 }

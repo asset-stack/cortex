@@ -211,6 +211,13 @@ const fixture = () => ({
     { id: 'ml-1', user: U1, text: 'Call the printer', done: false, position: 0, createdAt: '2026-10-21T01:00:00.000Z' },
     { id: 'ml-2', user: U1, text: 'Ideas for the deck', done: true, position: 1, createdAt: '2026-10-21T02:00:00.000Z' },
   ],
+  // Automation rules (0021): in their order.
+  rules: [
+    { id: 'ru-1', name: 'Prep demos', trigger: 'deal_stage', match: 'Demos', sourceBoard: '', boardId: 'b-1', task: 'Prepare demo for {deal}', owner: 'record',
+      dueIn: 2, priority: 'High', active: true, createdBy: U1, createdAt: '2026-10-21T01:00:00.000Z' },
+    { id: 'ru-2', name: '', trigger: 'company_lifecycle', match: 'customer', sourceBoard: '', boardId: 'b-1', task: 'Kick-off with {company}', owner: 'actor',
+      dueIn: null, priority: '', active: false, createdBy: '', createdAt: '2026-10-22T01:00:00.000Z' },
+  ],
   // The AI inbox (0020): newest mail first.
   inbox: [
     { id: 'ib-1', user: U1, messageId: 'm2', threadId: 't2', fromName: 'Pat', fromEmail: 'pat@example.com', summary: 'Wants a demo', task: 'Book Pat a demo',
@@ -320,7 +327,7 @@ await check('assemble: order and state fields', () => {
   const back = assemble(flatten(s), { me: U1 });
   assert.deepEqual(Object.keys(back).sort(), ['approvals', 'boards', 'channels', 'clients', 'contacts', 'deals', 'emails', 'lastRead',
     'messages', 'org', 'sequences', 'users', 'moduleAccess', 'routines', 'todos', 'timeEntries', 'payments', 'bankStatements',
-    'expenses', 'subscriptions', 'tools', 'mailboxes', 'outreachNotes', 'outreachSheet', 'calendarEvents', 'crmEntries', 'myList', 'looseContacts', 'inbox'].sort());
+    'expenses', 'subscriptions', 'tools', 'mailboxes', 'outreachNotes', 'outreachSheet', 'calendarEvents', 'crmEntries', 'myList', 'looseContacts', 'inbox', 'rules'].sort());
   assert.deepEqual(back.crmEntries, s.crmEntries, 'CRM entries newest first, every field back');
   assert.deepEqual(back.myList, s.myList, 'My list in its order, every field back');
   assert.deepEqual(back.boards.map((b) => b.id), ['b-ana', 'b-ben', 'b-web', 'b-gen', 'b-post', 'b-events']);
@@ -1443,11 +1450,11 @@ await check('sync: loadAll pages every table and normalises rows', async () => {
 // the schema cache") loses that feature, not the workspace.
 const NOT_FOUND = { code: 'PGRST205', message: "Could not find the table 'public.crm_entries' in the schema cache" };
 await check('sync: a table whose migration hasn’t run (TABLES since) is left out — no rows, no realtime, no writes — and the rest loads', async () => {
-  assert.deepEqual(TABLES.filter((t) => t.since).map((t) => [t.name, t.since]), [['crm_entries', '0012_crm_profile.sql'], ['my_list', '0017_my_list.sql'], ['inbox_suggestions', '0020_inbox.sql']]);
+  assert.deepEqual(TABLES.filter((t) => t.since).map((t) => [t.name, t.since]), [['crm_entries', '0012_crm_profile.sql'], ['my_list', '0017_my_list.sql'], ['inbox_suggestions', '0020_inbox.sql'], ['automation_rules', '0021_rules.sql']]);
   const { sb, sync } = setup({ deals: [{ id: 'd1', name: 'D', value: 0, position: 0 }] });
   sb.failures.push({ table: 'crm_entries', method: 'select', ...NOT_FOUND, sticky: true });
   assert.deepEqual(await sync.probe(), ['crm_entries']);
-  assert.deepEqual(sb.calls.filter((c) => c.columns === 'id').map((c) => [c.table, c.columns, c.range]), [['crm_entries', 'id', [0, 0]], ['my_list', 'id', [0, 0]], ['inbox_suggestions', 'id', [0, 0]]], 'one small select per since table');
+  assert.deepEqual(sb.calls.filter((c) => c.columns === 'id').map((c) => [c.table, c.columns, c.range]), [['crm_entries', 'id', [0, 0]], ['my_list', 'id', [0, 0]], ['inbox_suggestions', 'id', [0, 0]], ['automation_rules', 'id', [0, 0]]], 'one small select per since table');
   sync.subscribe(() => {});
   const tables = sb.channels.at(-1).handlers.map((h) => h.filter.table);
   assert.ok(!tables.includes('crm_entries') && tables.includes('deals') && tables.length === TABLES.length - 1, 'left out of realtime');
@@ -3226,6 +3233,32 @@ await check('morning brief (§34): overdue first, then due today, invoices, late
   const staff = morningBrief({ ...state, me: 'st', moduleAccess: [{ userId: 'st', module: 'pipeline', level: 'view' }] }, { today: '2026-12-03' });
   assert.ok(!staff.some((l) => l.id === 'invoices'), 'invoices are for admins');
   assert.deepEqual(morningBrief({ ...state, boards: [], deals: [], inbox: [], clients: [] }, { today: '2026-12-03' }), []);
+});
+
+await check('automation rules (§35): matching, filled names, owners, due days, no repeats, sentences', async () => {
+  const r = await import('../src/lib/rules.js');
+  const rules = [
+    r.cleanRule({ trigger: 'deal_stage', match: 'Demos', boardId: 'b1', task: 'Prepare demo for {deal}', owner: 'record', dueIn: 2, priority: 'High' }, 'r1'),
+    r.cleanRule({ trigger: 'deal_stage', match: '', boardId: 'b1', task: 'Any stage {stage}' }, 'r2'),
+    r.cleanRule({ trigger: 'deal_stage', match: 'Demos', boardId: 'b1', task: 'Off', active: false }, 'r3'),
+    r.cleanRule({ trigger: 'task_status', match: 'done', sourceBoard: 'b9', boardId: 'b1', task: 'Follow up {task}', owner: 'actor' }, 'r4'),
+    r.cleanRule({ trigger: 'nonsense', dueIn: 'x', priority: 'Soon', boardId: 'b1', task: 't' }, 'r5'),
+  ];
+  assert.deepEqual([rules[4].trigger, rules[4].dueIn, rules[4].priority, rules[1].dueIn], ['deal_stage', 0, '', null]);
+  const state = { rules };
+  assert.deepEqual(r.rulesFor(state, { trigger: 'deal_stage', value: 'Demos' }).map((x) => x.id), ['r1', 'r2', 'r5']);
+  assert.deepEqual(r.rulesFor(state, { trigger: 'deal_stage', value: 'Contacted' }).map((x) => x.id), ['r2', 'r5']);
+  assert.deepEqual(r.rulesFor(state, { trigger: 'task_status', value: 'Done', board: 'b9' }).map((x) => x.id), ['r4'], 'match ignores case');
+  assert.deepEqual(r.rulesFor(state, { trigger: 'task_status', value: 'Done', board: 'b2' }), [], 'only tasks on its board');
+  const users = [{ id: 'al', active: true }, { id: 'gone', active: false }];
+  assert.deepEqual(r.taskFor(rules[0], { today: '2026-12-30', me: 'al', owner: 'gone', vars: { deal: 'Westbay' }, deal: 'd1', client: 'c1' }, users),
+    { boardId: 'b1', name: 'Prepare demo for Westbay', owner: 'al', due: '2027-01-01', priority: 'High', deal: 'd1', client: 'c1' });
+  assert.equal(r.fillName('Kick-off with {company}: {deal}', { company: 'Co' }), 'Kick-off with Co');
+  assert.equal(r.taskFor({ ...rules[0], task: '{deal}' }, { today: '2026-12-30', me: 'al', vars: {} }, users), null, 'an empty name makes nothing');
+  const board = { groups: [{ items: [{ name: 'Prepare demo for Westbay', done: false, values: { deal: 'd1' } }] }] };
+  assert.equal(r.alreadyThere(board, { name: 'prepare demo for westbay', deal: 'd1' }), true);
+  assert.equal(r.alreadyThere(board, { name: 'Prepare demo for Westbay', deal: 'd2' }), false);
+  assert.equal(r.describeRule(rules[0], { boardName: 'Demos' }), 'When a deal reaches Demos: “Prepare demo for {deal}” on Demos for its owner, due in 2 days, High');
 });
 
 await check('pipeline: Work in Progress has a row per client with Details (text), Status and Contact (people), no dates', async () => {

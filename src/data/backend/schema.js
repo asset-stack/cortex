@@ -22,6 +22,7 @@ const CONVERT = {
     return Number.isNaN(d.getTime()) ? null : d.toISOString();
   },
   int: (v) => { const n = parseInt(v, 10); return Number.isFinite(n) ? n : 0; },
+  intOrNull: (v) => { const n = v === null || v === undefined || v === '' ? NaN : parseInt(v, 10); return Number.isFinite(n) ? n : null; },
   num: (v) => {
     const n = typeof v === 'number' ? v : parseFloat(String(v ?? '').replace(/[^\d.-]/g, ''));
     return Number.isFinite(n) ? n : 0;
@@ -137,6 +138,11 @@ const COLUMNS = {
   },
   // My list (0017): each person's own lines at the top of their Dashboard; only its owner reads or writes them.
   my_list: { id: 'id', user_id: 'fk', text: t, done: 'bool', position: 'int', created_at: 'ts' },
+  // Automation rules (0021, §35): everyone reads, admins write.
+  automation_rules: {
+    id: 'id', name: t, trigger: t, match: t, source_board: t, board_id: t, task: t, owner: t, due_in: 'intOrNull', priority: t, active: 'bool',
+    position: 'int', created_by: 'fk', created_at: 'ts',
+  },
   // The AI inbox (0020, §33): suggestions from the person's own mail. Added by the google function; the app changes
   // status and item_id (Accept, Dismiss) and deletes.
   inbox_suggestions: {
@@ -193,6 +199,7 @@ export const TABLES = [
   { name: 'my_list', key: byId, since: '0017_my_list.sql' }, // after profiles; the database has only your own rows
   // After profiles, clients, client_contacts and deals; the database has only your own rows.
   { name: 'inbox_suggestions', key: byId, since: '0020_inbox.sql' },
+  { name: 'automation_rules', key: byId, since: '0021_rules.sql' },
   { name: 'client_tasks', key: byId, parent: ['clients', 'client_id'] },
   { name: 'billing_plans', key: byId, parent: ['clients', 'client_id'] }, // before invoices (invoices.plan_id)
   { name: 'invoices', key: byId, parent: ['clients', 'client_id'], setNull: { plan_id: 'billing_plans' } },
@@ -438,6 +445,10 @@ export function flatten(state) {
   (state.myList || []).forEach((x) => put('my_list', {
     id: x.id, user_id: x.user || null, text: x.text, done: Boolean(x.done), position: x.position ?? 0, created_at: x.createdAt,
   }));
+  (state.rules || []).forEach((r, i) => put('automation_rules', {
+    id: r.id, name: r.name, trigger: r.trigger, match: r.match, source_board: r.sourceBoard, board_id: r.boardId, task: r.task, owner: r.owner,
+    due_in: r.dueIn, priority: r.priority, active: r.active !== false, position: i, created_by: r.createdBy || null, created_at: r.createdAt || null,
+  }));
   (state.inbox || []).forEach((x) => put('inbox_suggestions', {
     id: x.id, user_id: x.user || null, message_id: x.messageId, thread_id: x.threadId, from_name: x.fromName, from_email: x.fromEmail,
     summary: x.summary, task: x.task, due: x.due, priority: x.priority, owner_id: x.owner, company_id: x.companyId, contact_id: x.contactId,
@@ -612,6 +623,13 @@ export function assemble(rowsByTable, { me } = {}) {
       id: x.id, dealId: x.deal_id ?? '', clientId: x.client_id ?? '', kind: x.kind, title: x.title, body: x.body, url: x.url,
       label: x.label, happenedOn: x.happened_on ?? '', attendees: x.attendees, user: x.user_id ?? '', createdAt: x.created_at ?? '',
     })),
+    // Automation rules (0021), in their order.
+    rules: all('automation_rules').sort((a, b) => (a.position ?? 0) - (b.position ?? 0) || cmp(a.created_at || '', b.created_at || '') || cmp(a.id, b.id))
+      .map((r) => ({
+        id: r.id, name: r.name, trigger: r.trigger, match: r.match, sourceBoard: r.source_board, boardId: r.board_id, task: r.task,
+        owner: r.owner || 'record', dueIn: r.due_in ?? null, priority: r.priority, active: r.active !== false, createdBy: r.created_by ?? '',
+        createdAt: r.created_at ?? '',
+      })),
     // The AI inbox (0020): newest mail first.
     inbox: all('inbox_suggestions').sort(newest('received_at')).map((x) => ({
       id: x.id, user: x.user_id ?? '', messageId: x.message_id, threadId: x.thread_id, fromName: x.from_name, fromEmail: x.from_email,

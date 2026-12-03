@@ -24,6 +24,7 @@ import {
   LEAD_STATUSES, LIFECYCLES, PROSPECT, allContacts as allContactsOf, canAddCompany, canEditCompany, cleanDomain, findCompany, isProspect,
   linkDealsToCompanies,
 } from '@/lib/companies';
+import { alreadyThere, cleanRule, rulesFor, taskFor } from '@/lib/rules';
 import { categoryOf } from '@/lib/timesheet';
 import { cleanTool } from '@/lib/tools';
 import { cleanCalendarEvent } from '@/lib/calendar';
@@ -256,6 +257,35 @@ function createActions(mutate, mode) {
   // Live mode before 0018 has run: companies, contacts and deals save without its columns, so what needs them refuses
   // (prospects, contacts at no company, a deal's company, contacts, close date and lost reason).
   const crmReady = () => !absent(columnsKey('clients')) && !absent(columnsKey('deals')) && !absent(columnsKey('client_contacts'));
+  // Automation rules (0021, §35): the tasks an event's rules make, added in the same change, as the person making it
+  // (a board they can't edit is passed over; a task already open there for the same deal or company isn't made twice).
+  // ctx: { owner, vars: { deal, company, task, stage }, deal, client }. → how many tasks were added
+  const runRules = (d, event, ctx) => {
+    if (absent('automation_rules')) return 0;
+    let added = 0;
+    rulesFor(d, event).forEach((rule) => {
+      const b = findBoard(d, rule.boardId);
+      if (!b || !canEditBoard(d, b)) return;
+      const spec = taskFor(rule, { today: localYmd(), me: d.me, ...ctx }, d.users);
+      if (!spec || alreadyThere(b, spec)) return;
+      if (!b.groups.length) b.groups.push(firstGroup(b.module));
+      const item = newItem({ name: spec.name, values: {} }, [d.me]);
+      item.values = boardValues(b, seeing(d, b, newTaskValues({
+        people: [spec.owner], ...(spec.priority ? { priority: spec.priority } : {}), ...(spec.due ? { [dueKey(b)]: spec.due } : {}),
+        ...(spec.client ? { client: spec.client } : {}), ...(spec.deal ? { deal: spec.deal } : {}),
+      }, { me: d.me, now: nowIso() })));
+      item.updates.unshift({ id: uid(), user: d.me, text: `Added by the automation “${rule.name || rule.task}”.`, ts: nowIso() });
+      b.groups[0].items.push(item);
+      added++;
+    });
+    return added;
+  };
+  const companyCtx = (d, c) => ({ owner: c.contact || d.me, vars: { company: c.name }, client: c.id });
+  const dealCtx = (d, x) => {
+    const company = findCompany(d, x.companyId || x.clientId);
+    return { owner: x.contact || company?.contact || d.me, vars: { deal: x.name, company: company?.name || x.name, stage: x.stage }, deal: x.id, client: company?.id || '' };
+  };
+
   // CRM contacts from a CSV (Settings → Import): each at its company (by name; one not in Cortex yet comes in as a lead),
   // or none. A person already here (same email, or same name at the same company) or repeated in the file is skipped,
   // as is one whose company the importer can't edit. False when they can add none at all.
@@ -469,8 +499,17 @@ function createActions(mutate, mode) {
       Object.assign(item, rest);
       if (values) {
         const had = Array.isArray(item.values?.also) ? item.values.also : [];
+        const before = item.values?.status;
         item.values = boardValues(b, seeing(d, b, nextValues(item.values, values, { me: d.me, now: nowIso() }), had)); // handing it over records who and when
         if ('status' in values) item.done = item.values.status === 'Done'; // done always follows status
+        if ('status' in values && item.values.status && item.values.status !== before) {
+          const v = item.values;
+          const company = findCompany(d, v.client) || findCompany(d, d.deals.find((x) => x.id === v.deal)?.companyId);
+          runRules(d, { trigger: 'task_status', value: v.status, board: b.id }, {
+            owner: Array.isArray(v.people) && v.people[0] ? v.people[0] : d.me, deal: v.deal || '', client: company?.id || '',
+            vars: { task: item.name, deal: d.deals.find((x) => x.id === v.deal)?.name || '', company: company?.name || '', stage: v.status },
+          });
+        }
       }
       return true;
     }),
@@ -837,13 +876,17 @@ function createActions(mutate, mode) {
       const x = newDeal(deal);
       if (!crmReady()) Object.assign(x, { companyId: '', contactIds: [], closeDate: '', lostReason: '' }); // before 0018
       d.deals.push(x);
+      runRules(d, { trigger: 'deal_created' }, dealCtx(d, x));
+      if (x.stage) runRules(d, { trigger: 'deal_stage', value: x.stage }, dealCtx(d, x));
       return x.id;
     }),
     // Any stage but Closed won (winDeal: it makes a customer). A won deal stays won.
     moveDeal: (dealId, stage) => editing('pipeline', (d) => {
       const x = d.deals.find((v) => v.id === dealId);
       if (!x || x.clientId || !ALL_STAGES.includes(stage) || stage === WON) return false;
+      if (x.stage === stage) return false;
       x.stage = stage;
+      runRules(d, { trigger: 'deal_stage', value: stage }, dealCtx(d, x));
       return true;
     }),
     // Organisation, sector, value, priority, owner, next step, stage and Lead (cleanDealPatch). Refused when nothing valid
@@ -886,6 +929,8 @@ function createActions(mutate, mode) {
         deal.clientId = company.id;
         if (wasProspect && !mode.live) clientCreatedLocal(d, company.id); // live: 0019's client_contract_todo_won trigger
         if (!mode.live) carryDealEntriesLocal(d, deal.id, company.id); // live: 0012's crm_carry_to_client trigger
+        runRules(d, { trigger: 'deal_stage', value: WON }, dealCtx(d, deal));
+        if (wasProspect) runRules(d, { trigger: 'company_lifecycle', value: 'customer' }, companyCtx(d, company));
         return company.id;
       }
       const existing = d.clients.find((c) => normName(c.name) === normName(deal.name));
@@ -895,6 +940,7 @@ function createActions(mutate, mode) {
         if (isProspect(existing)) Object.assign(existing, { lifecycle: 'customer', status: 'Onboarding', group: 'Onboarding' });
         if (!leadOf(existing)) existing.source = leadOf(deal); // the deal's Lead, unless the client has one
         if (!mode.live) carryDealEntriesLocal(d, deal.id, existing.id); // live: 0012's crm_carry_to_client trigger
+        runRules(d, { trigger: 'deal_stage', value: WON }, dealCtx(d, deal));
         return existing.id;
       }
       // The deal owner keeps the client; fall back to whoever converts it.
@@ -913,6 +959,8 @@ function createActions(mutate, mode) {
         clientCreatedLocal(d, client.id); // live: the client_contract_todo trigger
         carryDealEntriesLocal(d, deal.id, client.id); // live: 0012's crm_carry_to_client trigger
       }
+      runRules(d, { trigger: 'deal_stage', value: WON }, dealCtx(d, deal));
+      runRules(d, { trigger: 'company_lifecycle', value: 'customer' }, companyCtx(d, client));
       return client.id;
     }),
 
@@ -1061,6 +1109,7 @@ function createActions(mutate, mode) {
       if (!crmReady()) ['lifecycle', 'domain', 'phone', 'city'].forEach((k) => { delete out[k]; });
       if (!Object.keys(out).length) return false;
       Object.assign(c, out);
+      if (out.lifecycle) runRules(d, { trigger: 'company_lifecycle', value: out.lifecycle }, companyCtx(d, c));
       return true;
     }),
     // Only a prospect (a customer keeps its invoices and contracts). Its contacts stay, at no company; its deals keep
@@ -1381,6 +1430,28 @@ function createActions(mutate, mode) {
       if (!c?.contracts.some((x) => x.id === contractId)) return false;
       c.contracts = c.contracts.filter((x) => x.id !== contractId);
       return true;
+    }),
+
+    // ── Automation rules (0021, §35): admins add, change, order and delete them ──
+
+    addRule: (fields = {}) => admin((d) => {
+      const r = { ...cleanRule(fields, uid()), createdBy: d.me, createdAt: nowIso() };
+      if (!r.task || !r.boardId) return false;
+      (d.rules ||= []).push(r);
+      return r.id;
+    }),
+    updateRule: (id, patch = {}) => admin((d) => {
+      const r = (d.rules || []).find((x) => x.id === id);
+      if (!r) return false;
+      const next = cleanRule({ ...r, ...patch }, r.id);
+      if (!next.task || !next.boardId) return false;
+      Object.assign(r, next);
+      return true;
+    }),
+    removeRule: (id) => admin((d) => {
+      const before = (d.rules || []).length;
+      d.rules = (d.rules || []).filter((x) => x.id !== id);
+      return d.rules.length < before;
     }),
 
     // ── The AI inbox (0020, §33): your own Gmail read by Claude into suggested tasks ──

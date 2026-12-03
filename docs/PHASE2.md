@@ -1574,3 +1574,21 @@ version that uses it. The `google` Edge Function (§9) gains the route `outreach
 - **App**: `public/manifest.webmanifest` (standalone, dark, starts on the Dashboard), icons `icon-192.png`,
   `icon-512.png`, `apple-touch-icon.png`, and the meta tags in `index.html`: Add to Home Screen on a phone, Install on
   desktop Chrome or Edge. No service worker (Cortex needs the network anyway).
+
+## 35. 0021: automation rules — "when this happens, create that task"
+
+- **Why** (owner, 2026-12-03): routine follow-ups should make themselves.
+- **Rules** (`automation_rules`, `state.rules`; `src/lib/rules.js`; Settings → **Automations**, admins): when a deal is
+  created, a deal reaches a stage (Closed won and Closed lost included), a task reaches a status (on any board or one
+  board), or a company becomes a lifecycle stage, create a task: its name with `{deal}`, `{company}`, `{task}` and
+  `{stage}` filled in, on a chosen board, owned by the record's owner, whoever made the change, or a teammate (someone
+  inactive → whoever made the change), due in N days, with a priority. The task's first update says which rule made it,
+  and it gets the deal / company in the board's Deal / Client column.
+- **How they run**: never in the background. The store runs an event's rules inside the action that sets it off
+  (`addDeal`, `moveDeal`, `convertDeal`, `updateItem` on a status change, `updateCompany` on a lifecycle change), as the
+  person making the change (`runRules`): a board they can't edit is passed over, and an open task with the same name for
+  the same deal or company isn't made twice. A task a rule makes doesn't set off other rules.
+- **Access**: everyone reads rules (they run in everyone's actions); only admins write them (RLS ⇄ the store's `admin`).
+- **Order**: the release works before 0021 (`since: '0021_rules.sql'`: no rule runs, Automations says what to run). The
+  demo has three rules (`rulesDemo`).
+- **Tests**: `scripts/test-db.mjs` §135; `scripts/test-sync.mjs` *automation rules*.

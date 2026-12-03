@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Briefcase, Clock, Download, FileUp, Mail, Repeat, Users } from 'lucide-react';
+import { Briefcase, Clock, Download, FileUp, Mail, Repeat, Users, Zap } from 'lucide-react';
 import { PageHeader, Segmented } from '@/components/ui';
 import { useAccess } from '@/lib/access';
 import { hashParam } from '@/lib/router';
@@ -10,11 +10,13 @@ import Business from '@/components/settings/Business';
 import OutreachSettings from '@/components/settings/Outreach';
 import Import from '@/components/settings/Import';
 import Export from '@/components/settings/Export';
+import Automations from '@/components/settings/Automations';
 
-// Icons only below sm, so all seven fit a phone.
+// Icons only below sm, so all eight fit a phone.
 const SECTIONS = [
   { id: 'team', label: 'Team', icon: Users, Component: Team },
   { id: 'routines', label: 'Routines', icon: Repeat, Component: Routines },
+  { id: 'automations', label: 'Automations', icon: Zap, Component: Automations },
   { id: 'timesheets', label: 'Timesheets', icon: Clock, Component: Timesheets },
   { id: 'business', label: 'Business', icon: Briefcase, Component: Business },
   { id: 'outreach', label: 'Outreach', icon: Mail, Component: OutreachSettings },

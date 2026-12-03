@@ -107,6 +107,9 @@ fields stay off and admins see a notice naming the file), so run it whenever you
 make sure `gmail.readonly` is listed (it already is if outreach mailboxes are connected). Each person then clicks
 **Connect Gmail** on their Dashboard.
 
+**Automations** (`docs/PHASE2.md` §35): run `0021_rules.sql` (any time; check with
+`select to_regclass('public.automation_rules');`), then add rules in Settings → Automations.
+
 Once 0018 has run, the SuperAdmin's Cortex links every existing deal to its company and outreach contact by
 itself. `0019_crm_backfill.sql` is optional: it does the same in SQL and adds the trigger that gives Closed won on a
 prospect its contract to-do (`docs/PHASE2.md` §31). Check it with

@@ -48,6 +48,7 @@ const migration17 = await readFile(new URL('supabase/migrations/0017_my_list.sql
 const migration18 = await readFile(new URL('supabase/migrations/0018_crm_objects.sql', root), 'utf8');
 const migration19 = await readFile(new URL('supabase/migrations/0019_crm_backfill.sql', root), 'utf8');
 const migration20 = await readFile(new URL('supabase/migrations/0020_inbox.sql', root), 'utf8');
+const migration21 = await readFile(new URL('supabase/migrations/0021_rules.sql', root), 'utf8');
 const setupAdmins = await readFile(new URL('supabase/setup-admins.sql', root), 'utf8');
 
 // The parts of a Supabase project the migration relies on. auth.uid() / auth.jwt() read the same
@@ -5307,6 +5308,9 @@ async function syncWriteCheck({ david, alice, boss, hello, early, newcomer, boar
     ],
     outreachSheet: 'https://docs.google.com/spreadsheets/d/1ExampleSyncCheckSheetId0123456789/edit#gid=0',
     myList: [{ id: uid(), user: david, text: 'Sync check line', done: true, position: 1, createdAt: '2026-10-25T00:00:00.000Z' }],
+    // Automation rules (0021): admins save them.
+    rules: [{ id: uid(), name: 'Sync rule', trigger: 'task_status', match: 'Done', sourceBoard: '', boardId: 'b-x', task: 'Follow up {task}', owner: 'actor',
+      dueIn: null, priority: 'Low', active: true, createdBy: david, createdAt: '2026-10-25T00:00:00.000Z' }],
     // The AI inbox (0020): Accept / Dismiss save the person's own row.
     inbox: [{
       id: uid(), user: david, messageId: 'sync-check-m1', threadId: 't1', fromName: 'Pat', fromEmail: 'pat@example.com', summary: 'Wants a demo',
@@ -6780,6 +6784,41 @@ async function phase20(ctx) {
   return ctx;
 }
 
+async function phase21(ctx) {
+  const { alice, boss } = ctx;
+  // 135. 0021 runs on top, whole, again and statement by statement, with its done row; everyone reads rules, only
+  // admins write them; bad triggers, priorities and days are refused.
+  const run = async () => db.exec(migration21).then((r) => ({ error: null, done: r.at(-1)?.rows?.[0]?.done ?? null }),
+    async (e) => { await db.exec('rollback').catch(() => {}); return { error: e.message, done: null }; });
+  await as(null);
+  const first = await run();
+  const second = await run();
+  const splitErrors = await runSplit(db, migration21, { continueOnError: true });
+  if (first.error) { check('135. 0021 runs', false, first); return null; }
+  const res = {};
+  await as(boss);
+  const id = (await one("insert into public.automation_rules (name, trigger, match, board_id, task, due_in, priority) values ('Prep', 'deal_stage', 'Demos', 'b1', 'Prepare demo for {deal}', 2, 'High') returning id")).id;
+  res.bad = await Promise.all([
+    "insert into public.automation_rules (trigger) values ('whenever')",
+    "insert into public.automation_rules (priority) values ('Soon')",
+    "insert into public.automation_rules (due_in) values (999)",
+  ].map((q) => db.query(q).then(() => true, () => false)));
+  await as(alice);
+  res.staffReads = (await rows('select id from public.automation_rules')).length;
+  res.staffInserts = await db.query("insert into public.automation_rules (name) values ('x')").then(() => true, () => false);
+  res.staffUpdates = (await db.query("update public.automation_rules set active = false where id = $1", [id])).affectedRows || 0;
+  res.staffDeletes = (await db.query('delete from public.automation_rules where id = $1', [id])).affectedRows || 0;
+  await as(boss);
+  res.adminUpdates = (await db.query("update public.automation_rules set active = false where id = $1", [id])).affectedRows || 0;
+  res.adminDeletes = (await db.query('delete from public.automation_rules where id = $1', [id])).affectedRows || 0;
+  await as(null);
+  check('135. 0021: everyone reads automation rules, only admins write them; bad triggers, priorities and days refused',
+    first.error === null && second.error === null && !splitErrors.length && first.done === 'Cortex 0021 applied'
+      && stable(res) === stable({ bad: [false, false, false], staffReads: 1, staffInserts: false, staffUpdates: 0, staffDeletes: 0, adminUpdates: 1, adminDeletes: 1 }),
+    { res, splitErrors, second });
+  return ctx;
+}
+
 // An unexpected exception (e.g. a policy now raising where a check expected 0 rows) is a failure too.
 try {
   const ctx = await main();
@@ -6802,7 +6841,8 @@ try {
   const ctx18 = ctx17 && await phase18(ctx17);
   const ctx19 = ctx18 && await phase19(ctx18);
   const ctx20 = ctx19 && await phase20(ctx19);
-  if (ctx20) await syncWriteCheck(ctx20);
+  const ctx21 = ctx20 && await phase21(ctx20);
+  if (ctx21) await syncWriteCheck(ctx21);
   if (ctx6) await editorRunCheck();
 } catch (e) {
   check('the run finished without an unexpected error', false, e.message);
