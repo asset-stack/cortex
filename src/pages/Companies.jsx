@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react';
 import { Briefcase, Globe, Phone, StickyNote, Trash2, UserPlus } from 'lucide-react';
 import { useStore, useUsers } from '@/data/store';
 import { LEADS, dealStage, leadOf } from '@/data/boards';
-import { ConfirmModal, PageHeader } from '@/components/ui';
+import { ConfirmModal, Modal, PageHeader } from '@/components/ui';
 import IndexTable from '@/components/crm/IndexTable';
 import { CreateCompany, CreateContact, CreateDeal } from '@/components/crm/CreateForms';
 import {
@@ -15,7 +15,7 @@ import { Links, NextSteps, Timeline } from '@/components/crm/Profile';
 import LeadIcon from '@/components/LeadIcon';
 import { CLIENT_SECTIONS, ClientSection } from '@/pages/clients/ClientsTab';
 import {
-  LIFECYCLES, PROSPECT, allContacts, canAddCompany, canEditCompany, dealsOfCompany, findCompany, isCustomer, isOpen, isProspect, lastActivity,
+  LIFECYCLES, PROSPECT, allContacts, canAddCompany, canEditCompany, dealsOfCompany, duplicateGroups, findCompany, isCustomer, isOpen, isProspect, lastActivity,
   lifecycleOf,
 } from '@/lib/companies';
 import { useAccess } from '@/lib/access';
@@ -35,6 +35,10 @@ function CompanyIndex() {
   const [adding, setAdding] = useState(false);
   const [confirm, setConfirm] = useState(null);
   const canAdd = canAddCompany(state, 'lead') || canAddCompany(state, 'customer');
+  const access = useAccess();
+  const [reviewing, setReviewing] = useState(false);
+  // Groups with something to fold away (a prospect besides the first).
+  const dupes = useMemo(() => duplicateGroups(state.clients).filter((g) => g.slice(1).some(isProspect)), [state.clients]);
   const rows = useMemo(() => {
     const last = lastActivity(state);
     return state.clients.map((c) => {
@@ -107,16 +111,63 @@ function CompanyIndex() {
   return (
     <div>
       <PageHeader title="Companies" action={canAdd ? 'Create company' : undefined} onAction={() => setAdding(true)} />
+      {access.isAdmin && dupes.length > 0 && (
+        <div className="mt-5 flex flex-wrap items-center gap-3 rounded-xl chip px-4 py-2.5 text-[13px]">
+          <span className="dim">{dupes.length} possible duplicate{dupes.length === 1 ? '' : 's'}</span>
+          <button type="button" onClick={() => setReviewing(true)} className="rounded-full px-3 h-8 font-semibold hover:bg-white/10">Review</button>
+        </div>
+      )}
       <div className="mt-6">
         <IndexTable memory="companies" rows={rows} columns={columns} views={views} filters={filters} noun="companies" searchLabel="Search name, domain, industry or city"
           textOf={(r) => [r.name, r.domain, r.sector, r.city, r.phone].join(' ')} bulk={bulk} />
       </div>
+      {reviewing && <Duplicates groups={dupes} onClose={() => setReviewing(false)} />}
       <CreateCompany open={adding} onClose={() => setAdding(false)} onCreated={(id) => { window.location.hash = `/companies/${encodeURIComponent(id)}`; }} />
       <ConfirmModal open={Boolean(confirm)} onClose={() => setConfirm(null)} title={`Delete ${confirm?.length} compan${confirm?.length === 1 ? 'y' : 'ies'}?`}
         onConfirm={() => { confirm.forEach((r) => actions.removeCompany(r.id)); setConfirm(null); }}>
         Their contacts stay, at no company, and their deals keep their names. Customers can’t be deleted.
       </ConfirmModal>
     </div>
+  );
+}
+
+// Admins: each group of look-alikes, the one to keep picked (a customer by default), then Merge folds the prospects into it.
+function Duplicates({ groups, onClose }) {
+  const { state, actions } = useStore();
+  const [keep, setKeep] = useState(() => Object.fromEntries(groups.map((g) => [g[0].id, g[0].id])));
+  const [done, setDone] = useState([]);
+  const merge = (g) => {
+    const k = keep[g[0].id];
+    g.filter((c) => c.id !== k && isProspect(c)).forEach((c) => actions.mergeCompanies(k, c.id));
+    setDone((x) => [...x, g[0].id]);
+  };
+  return (
+    <Modal open onClose={onClose} title="Possible duplicates" width={620}>
+      <ul className="flex max-h-[60vh] flex-col gap-3 overflow-y-auto scroll-thin">
+        {groups.map((g) => (
+          <li key={g[0].id} className="rounded-xl border border-[var(--line)] p-3">
+            {done.includes(g[0].id) ? <p className="text-emerald-300">Merged.</p> : (
+              <>
+                <div className="text-[12px] dimmer">Keep</div>
+                {g.map((c) => (
+                  <label key={c.id} className="mt-1 flex cursor-pointer items-center gap-2.5 rounded-lg px-1 py-1 hover:bg-white/5">
+                    <input type="radio" name={`keep-${g[0].id}`} checked={keep[g[0].id] === c.id} onChange={() => setKeep((x) => ({ ...x, [g[0].id]: c.id }))} />
+                    <span className="min-w-0 flex-1 truncate font-semibold">{c.name}</span>
+                    <span className="truncate text-[12px] dimmer">{[c.domain, `${(c.contacts || []).length} contacts`, `${dealsOfCompany(state, c.id).length} deals`].filter(Boolean).join(' · ')}</span>
+                    <LifecyclePill company={c} />
+                  </label>
+                ))}
+                <div className="mt-2 flex items-center justify-between gap-2">
+                  <span className="text-[12px] dimmer">{g.some((c) => c.id !== keep[g[0].id] && !isProspect(c)) ? 'Customers aren’t merged away.' : ''}</span>
+                  <button type="button" onClick={() => merge(g)} disabled={!g.some((c) => c.id !== keep[g[0].id] && isProspect(c))}
+                    className="btn-primary rounded-full px-4 h-9 font-semibold">Merge</button>
+                </div>
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Modal>
   );
 }
 

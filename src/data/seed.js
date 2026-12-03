@@ -709,6 +709,7 @@ export function createSeed() {
   crmObjectsDemo(state);
   inboxDemo(state);
   rulesDemo(state);
+  closeDatesDemo(state);
   return state;
 }
 
@@ -804,6 +805,15 @@ function rulesDemo(data) {
     ...(clientsBoard ? [{ id: uid(), name: 'Kick off new customers', trigger: 'company_lifecycle', match: 'customer', sourceBoard: '', boardId: clientsBoard.id,
       task: 'Kick-off call with {company}', owner: 'record', dueIn: 3, priority: 'High', active: true, createdBy: 'david', createdAt: at }] : []),
   ];
+}
+
+// Close dates on the demo's open deals (§37's forecast), spread over the next months by stage. Added once.
+function closeDatesDemo(data) {
+  if (data.closeDatesSeeded) return;
+  data.closeDatesSeeded = true;
+  const plus = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+  const days = { Opportunities: 95, Contacted: 70, 'First meetings': 45, Demos: 28, 'Proposal sent': 12 };
+  (data.deals || []).forEach((d, i) => { if (!d.clientId && !d.closeDate && days[d.stage]) d.closeDate = plus(days[d.stage] + (i % 3) * 9 - (i === 1 ? 120 : 0)); });
 }
 
 const COLLECTIONS = ['moduleAccess', 'todos', 'routines', 'payments', 'bankStatements', 'expenses', 'subscriptions', 'timeEntries', 'tools',
@@ -945,5 +955,6 @@ export function migrate(data) {
   crmObjectsDemo(data);
   inboxDemo(data);
   rulesDemo(data);
+  closeDatesDemo(data);
   return data;
 }

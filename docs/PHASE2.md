@@ -1611,3 +1611,13 @@ version that uses it. The `google` Edge Function (§9) gains the route `outreach
   sends nothing; a failed send isn't marked, so the next run tries again.
 - **Tests**: `scripts/test-db.mjs` §136 (with stand-ins for pg_cron and pg_net); `scripts/test-google.mjs` *cron…*,
   *digestEmail*.
+
+## 37. Forecast and duplicate companies (no migration)
+
+- **Forecast** (Pipeline › Forecast): open deals by close month (`forecast()` in `src/lib/companies.js`): Late, the next
+  six months, Later and No close date. Each bar is the total; the solid part is weighted by the stage's probability.
+  Click a bar to list its deals.
+- **Duplicates** (Companies, admins): `duplicateGroups()` groups companies by name key (lower case, no Pty Ltd / Inc /
+  Council-style suffixes or punctuation) or domain. Merge keeps one and folds a **prospect** into it
+  (`mergeCompanies(keepId, dropId)`): contacts (deduped by email), deals, notes and board tasks move, empty fields are
+  filled, then the prospect is removed. A customer is never the one removed.

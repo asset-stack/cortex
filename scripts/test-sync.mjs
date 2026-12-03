@@ -3261,6 +3261,31 @@ await check('automation rules (§35): matching, filled names, owners, due days, 
   assert.equal(r.describeRule(rules[0], { boardName: 'Demos' }), 'When a deal reaches Demos: “Prepare demo for {deal}” on Demos for its owner, due in 2 days, High');
 });
 
+await check('forecast (§37): open deals by close month — overdue, this month on, later, none; won and lost left out', async () => {
+  const { forecast } = await import('../src/lib/companies.js');
+  const b = forecast([
+    { stage: 'Demos', value: 100, closeDate: '2026-12-20' }, { stage: 'Contacted', value: 50, closeDate: '2026-11-01' },
+    { stage: 'Demos', value: 10 }, { stage: 'Closed won', value: 9, closeDate: '2026-12-20' }, { stage: 'Demos', value: 7, closeDate: '2027-09-01' },
+    { stage: 'Opportunities', value: 20, closeDate: '2027-01-15' },
+  ], '2026-12-04');
+  assert.deepEqual(b.map((x) => [x.key, x.label, x.count, x.total, Math.round(x.weighted)]), [
+    ['late', 'Overdue', 1, 50, 10], ['2026-12', 'Dec 2026', 1, 100, 60], ['2027-01', 'Jan 2027', 1, 20, 2], ['2027-02', 'Feb', 0, 0, 0],
+    ['2027-03', 'Mar', 0, 0, 0], ['2027-04', 'Apr', 0, 0, 0], ['2027-05', 'May', 0, 0, 0], ['later', 'Later', 1, 7, 4], ['none', 'No close date', 1, 10, 6],
+  ]);
+});
+
+await check('duplicates (§37): same name less Pty / Ltd / The, or same website; customers first', async () => {
+  const { duplicateGroups, nameKey } = await import('../src/lib/companies.js');
+  assert.equal(nameKey('The Harbour Co. Pty Ltd'), 'harbour');
+  assert.equal(nameKey('Smith & Sons'), 'smith and sons');
+  const g = duplicateGroups([
+    { id: 'a', name: 'Westbay Council', lifecycle: 'customer' }, { id: 'b', name: 'westbay council.', lifecycle: 'lead' },
+    { id: 'c', name: 'Riverbend', domain: 'riverbend.example.com', lifecycle: 'lead' }, { id: 'd', name: 'Riverbend Water Corp', domain: 'riverbend.example.com', lifecycle: 'opportunity' },
+    { id: 'e', name: 'Alone', lifecycle: 'lead' }, { id: 'f', name: 'Harbour Pty Ltd', lifecycle: 'lead' }, { id: 'g', name: 'Harbour', lifecycle: 'customer', domain: 'riverbend.example.com' },
+  ]);
+  assert.deepEqual(g.map((x) => x.map((c) => c.id)), [['a', 'b'], ['g', 'f', 'c', 'd']], 'joined through a shared website; a customer first, then by name');
+});
+
 await check('pipeline: Work in Progress has a row per client with Details (text), Status and Contact (people), no dates', async () => {
   const data = await import('../src/data/boards.js');
   const wip = data.BOARD_SCHEMAS.pipeline;

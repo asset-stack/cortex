@@ -1123,6 +1123,24 @@ function createActions(mutate, mode) {
       if (!mode.live) d.crmEntries = (d.crmEntries || []).filter((e) => e.clientId !== c.id || e.dealId);
       return true;
     }),
+    // Admins: fold a duplicate prospect into another company (§37). Its contacts (not already there by email), deals, notes
+    // and tasks move to the one kept, which also takes any website, phone, city, industry or Lead it lacks; then the
+    // duplicate goes. A customer is never folded away (its invoices and contracts stay where they are).
+    mergeCompanies: (keepId, dropId) => admin((d) => {
+      const keep = findCompany(d, keepId);
+      const drop = findCompany(d, dropId);
+      if (!keep || !drop || keep === drop || !isProspect(drop) || !crmReady()) return false;
+      const emails = new Set((keep.contacts || []).map((x) => String(x.email || '').toLowerCase()).filter(Boolean));
+      (drop.contacts || []).forEach((x) => { if (!x.email || !emails.has(String(x.email).toLowerCase())) keep.contacts.push(x); });
+      drop.contacts = [];
+      ['domain', 'phone', 'city', 'sector'].forEach((k) => { if (!keep[k] && drop[k]) keep[k] = drop[k]; });
+      if (!leadOf(keep) && leadOf(drop)) keep.source = drop.source;
+      d.deals.forEach((x) => { if (x.companyId === drop.id) x.companyId = keep.id; });
+      (d.crmEntries || []).forEach((e) => { if (e.clientId === drop.id) e.clientId = keep.id; });
+      (d.boards || []).forEach((b) => b.groups.forEach((g) => g.items.forEach((it) => { if (it.values?.client === drop.id) it.values = { ...it.values, client: keep.id }; })));
+      d.clients = d.clients.filter((c) => c !== drop);
+      return keep.id;
+    }),
     // A contact at a company (`companyId`) or none. Its company's access (none: either module). → id
     addPerson: (fields = {}) => mutate((d) => {
       const company = findCompany(d, fields.companyId);

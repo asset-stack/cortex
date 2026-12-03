@@ -147,3 +147,52 @@ export function lastActivity(state) {
   });
   return { company, deal };
 }
+
+// ── Forecast (docs/PHASE2.md §37): open deals by the month they should close ──
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/**
+ * Open deals in buckets: past their close date, each of the next `months` months from today's (this one first), later,
+ * and no close date. → [{ key, label, deals, count, total, weighted }] (empty buckets kept, so the months line up).
+ */
+export function forecast(deals, today, months = 6) {
+  const [y, m] = String(today).split('-').map(Number);
+  const keys = Array.from({ length: months }, (_, i) => {
+    const d = new Date(Date.UTC(y, m - 1 + i, 1));
+    return { key: d.toISOString().slice(0, 7), label: `${MONTHS[d.getUTCMonth()]}${d.getUTCMonth() === 0 || i === 0 ? ` ${d.getUTCFullYear()}` : ''}` };
+  });
+  const last = keys.at(-1).key;
+  const buckets = [{ key: 'late', label: 'Overdue' }, ...keys, { key: 'later', label: 'Later' }, { key: 'none', label: 'No close date' }]
+    .map((b) => ({ ...b, deals: [] }));
+  const at = (k) => buckets.find((b) => b.key === k);
+  (deals || []).filter(isOpen).forEach((d) => {
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(d.closeDate || '') ? d.closeDate : '';
+    const b = !day ? at('none') : day < today ? at('late') : day.slice(0, 7) > last ? at('later') : at(day.slice(0, 7));
+    b.deals.push(d);
+  });
+  return buckets.map((b) => ({ ...b, count: b.deals.length, total: b.deals.reduce((t, d) => t + (Number(d.value) || 0), 0), weighted: b.deals.reduce((t, d) => t + weighted(d), 0) }));
+}
+
+// ── Duplicates (docs/PHASE2.md §37) ──
+
+const SUFFIX = /\b(pty|ltd|limited|inc|llc|co|corp|corporation|company|group|the|australia|aust)\b/g;
+/** A company name reduced for comparing: lower case, no punctuation, no Pty / Ltd / Inc / The …. */
+export const nameKey = (name) => String(name ?? '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9 ]+/g, ' ').replace(SUFFIX, ' ')
+  .replace(/\s+/g, ' ').trim();
+
+/** Companies that look like the same one (same reduced name, or the same website), in groups of two or more. Customers
+ *  first in each group (the one to keep, by default), then by name. */
+export function duplicateGroups(companies) {
+  const list = (companies || []).filter((c) => nameKey(c.name) || c.domain);
+  const parent = new Map(list.map((c) => [c.id, c.id]));
+  const find = (id) => (parent.get(id) === id ? id : find(parent.get(id)));
+  const join = (a, b) => parent.set(find(a), find(b));
+  const by = new Map();
+  list.forEach((c) => [nameKey(c.name) && `n:${nameKey(c.name)}`, c.domain && `d:${String(c.domain).toLowerCase()}`].filter(Boolean).forEach((k) => {
+    if (by.has(k)) join(c.id, by.get(k)); else by.set(k, c.id);
+  }));
+  const groups = new Map();
+  list.forEach((c) => { const r = find(c.id); groups.set(r, [...(groups.get(r) || []), c]); });
+  return [...groups.values()].filter((g) => g.length > 1)
+    .map((g) => g.sort((a, b) => Number(isProspect(a)) - Number(isProspect(b)) || String(a.name).localeCompare(String(b.name))));
+}

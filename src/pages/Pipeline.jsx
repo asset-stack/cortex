@@ -2,7 +2,7 @@
 // and weighted amount) through Closed won and Closed lost, or a table; a deal's record at #/pipeline/<id>, with its
 // company and contacts. Closed won makes the deal's company a customer (Pipeline and Clients edit, as Make client did).
 import { useCallback, useMemo, useState } from 'react';
-import { Building2, CalendarDays, Columns3, List, StickyNote, Trophy, XCircle } from 'lucide-react';
+import { BarChart3, Building2, CalendarDays, Columns3, List, StickyNote, Trophy, XCircle } from 'lucide-react';
 import { useStore, useUsers } from '@/data/store';
 import { ALL_STAGES, DEAL_PRIORITIES, DEAL_STAGES, LEADS, LOST, STAGE_PROBABILITY, WON, dealStage, leadOf } from '@/data/boards';
 import { useAccess } from '@/lib/access';
@@ -18,7 +18,7 @@ import {
 } from '@/components/crm/Record';
 import { Links, NextSteps, Timeline } from '@/components/crm/Profile';
 import {
-  LIFECYCLES, allContacts, canEditCompany, companyIdOf, dealOrg, findCompany, findContact, isOpen, lifecycleOf, weighted,
+  LIFECYCLES, allContacts, canEditCompany, companyIdOf, dealOrg, findCompany, findContact, forecast, isOpen, lifecycleOf, weighted,
 } from '@/lib/companies';
 import { cn } from '@/lib/cn';
 
@@ -141,11 +141,11 @@ function PipelineIndex() {
         { value: compactMoney(sum(won)), label: `Won (${won.length})`, tint: '#f59e0b' },
       ]} />
       <div className="mt-6 flex flex-wrap items-center gap-2">
-        <Segmented label="Layout" value={view} onChange={(v) => { LAYOUT.view = v; setView(v); }} options={[{ id: 'board', label: 'Board', icon: Columns3 }, { id: 'table', label: 'Table', icon: List }]} />
+        <Segmented label="Layout" value={view} onChange={(v) => { LAYOUT.view = v; setView(v); }} options={[{ id: 'board', label: 'Board', icon: Columns3 }, { id: 'table', label: 'Table', icon: List }, { id: 'forecast', label: 'Forecast', icon: BarChart3 }]} />
         <Segmented label="Lead" options={LEAD_FILTER} value={lead} onChange={setLead} />
         <Segmented label="Owner" options={ownerOptions} value={owner} onChange={setOwner} />
       </div>
-      {view === 'table' ? (
+      {view === 'forecast' ? <Forecast deals={shown} /> : view === 'table' ? (
         <div className="mt-2">
           <IndexTable memory="deals" rows={shown} columns={columns} noun="deals" searchLabel="Search deals or companies"
             views={[{ id: 'all', label: 'All deals' }, { id: 'open', label: 'Open', filter: isOpen }, { id: 'won', label: 'Closed won', filter: (d) => dealStage(d) === WON }, { id: 'lost', label: 'Closed lost', filter: (d) => dealStage(d) === LOST }]}
@@ -190,6 +190,58 @@ function PipelineIndex() {
       ))}
       {adding && <CreateDeal open onClose={closeNew} stage={adding} />}
       {dialogs}
+    </div>
+  );
+}
+
+// Open deals by the month they should close (§37): a bar per month (total, with the weighted part solid), then each
+// month's deals.
+function Forecast({ deals }) {
+  const { state } = useStore();
+  const buckets = forecast(deals, localYmd());
+  const max = Math.max(1, ...buckets.map((b) => b.total));
+  const [open, setOpen] = useState('');
+  return (
+    <div className="mt-4 glass rounded-[18px] p-5">
+      <div className="-mx-2 overflow-x-auto scroll-thin px-2">
+      <div className="flex h-[220px] min-w-[600px] items-end gap-2 sm:gap-3" role="list" aria-label="Forecast by close month">
+        {buckets.map((b) => (
+          <button key={b.key} type="button" role="listitem" onClick={() => setOpen((o) => (o === b.key ? '' : b.key))} aria-expanded={open === b.key}
+            aria-label={`${b.label}: ${b.count} deals, ${compactMoney(b.total)}, weighted ${compactMoney(b.weighted)}`}
+            className={cn('group flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1.5 rounded-xl px-1 pb-1 pt-2', open === b.key ? 'bg-white/10' : 'hover:bg-white/5')}>
+            <span className="text-[11.5px] font-semibold tnum">{b.total ? compactMoney(b.total) : ''}</span>
+            <span className="relative w-full max-w-[56px] overflow-hidden rounded-t-md bg-[rgba(91,99,246,.28)]" style={{ height: `${Math.max(b.total ? 4 : 0, (b.total / max) * 150)}px` }}>
+              <span className="absolute inset-x-0 bottom-0 bg-[var(--accent)]" style={{ height: `${b.total ? (b.weighted / b.total) * 100 : 0}%` }} />
+            </span>
+            <span className={cn('w-full truncate text-center text-[11.5px]', b.key === 'late' ? 'text-rose-300' : 'dim')}>{b.label}</span>
+            <span className="text-[11px] dimmer tnum">{b.count}</span>
+          </button>
+        ))}
+      </div>
+      </div>
+      <div className="mt-3 flex items-center gap-4 text-[12px] dim">
+        <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-[var(--accent)]" />Weighted</span>
+        <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-[rgba(91,99,246,.28)]" />Total</span>
+      </div>
+      {open && (() => {
+        const b = buckets.find((x) => x.key === open);
+        return (
+          <ul className="mt-4 divide-y divide-[var(--line)] border-t border-[var(--line)]">
+            {b.deals.map((d) => (
+              <li key={d.id}>
+                <a href={href(d.id)} className="flex items-center gap-3 py-2.5 hover:bg-white/5">
+                  <span className="min-w-0 flex-1 truncate font-semibold">{d.name}</span>
+                  <span className="hidden truncate text-[12.5px] dimmer sm:block">{dealOrg(state, d) !== d.name ? dealOrg(state, d) : ''}</span>
+                  <span className="text-[12.5px] dim">{dealStage(d)}</span>
+                  <span className="w-16 text-right text-[12.5px] dim">{d.closeDate ? shortDate(d.closeDate) : '—'}</span>
+                  <span className="w-16 text-right font-bold tnum">{compactMoney(d.value)}</span>
+                </a>
+              </li>
+            ))}
+            {!b.deals.length && <li className="py-3 dimmer">No deals.</li>}
+          </ul>
+        );
+      })()}
     </div>
   );
 }
