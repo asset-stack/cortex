@@ -1640,3 +1640,10 @@ won deal stays won.
   they ask first. Pipeline edit, as for one deal.
 - **Recent** (the ⌘K bar, nothing typed): the last five contacts, companies and deals you opened, newest first, that
   still exist and you still see. Kept in memory while Cortex is open, never in storage.
+
+## 40. Lists on phones and from the keyboard (no migration)
+
+- **Phones**: below `md`, `IndexTable` shows each row as a card (the name, then the next four shown columns, still
+  editable in place) instead of a table that only had room for names.
+- **Keys** (desktop, nothing typed, no dialog open): j / k move a highlighted row, Enter opens it, Space or p previews it,
+  x selects it. Listed under ? in the ⌘K bar.

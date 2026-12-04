@@ -226,7 +226,7 @@ export default function CommandBar() {
           {!items.length && !done && (
             <li className="grid gap-1.5 px-3 py-3 text-[13px] dim">
               <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider dimmer">Keys</div>
-              {[['⌘K or /', 'Open this bar'], ['c', 'New task'], ...pages.map((p) => [`g ${p.key}`, p.label]), ['↑ ↓ Enter', 'Choose']].map(([k, l]) => (
+              {[['⌘K or /', 'Open this bar'], ['c', 'New task'], ...pages.map((p) => [`g ${p.key}`, p.label]), ['↑ ↓ Enter', 'Choose'], ['j k', 'Move in a list'], ['Enter', 'Open the row'], ['Space', 'Preview the row'], ['x', 'Select the row']].map(([k, l]) => (
                 <div key={k} className="flex items-center justify-between gap-3"><span>{l}</span><kbd className="kbd">{k}</kbd></div>
               ))}
               <div className="mt-2 text-[12px] dimmer">A task: words, then a date (tomorrow, fri, 15 Dec, in 3 days), !urgent / !high / !medium / !low, @name and #board.</div>

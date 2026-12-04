@@ -1,6 +1,6 @@
 // A HubSpot-style index (docs/PHASE2.md §31): view tabs, search, filters, a table with sortable columns you can show
 // and hide, row selection with bulk actions, and pages of 50. Used by Contacts, Companies and the Pipeline's table.
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Columns3, Download, PanelRight, SlidersHorizontal } from 'lucide-react';
 import Peek from '@/components/crm/Peek';
 import { Popover, SearchField } from '@/components/ui';
@@ -59,6 +59,8 @@ export default function IndexTable({ rows, columns, views = [], filters = [], te
   const [colAnchor, setColAnchor] = useState(null);
   const [colsOpen, setColsOpen] = useState(false);
   const [peekId, setPeekId] = useState('');
+  const [cursor, setCursor] = useState(-1); // the row j / k are on (§40), -1 = none
+  const tbody = useRef(null);
 
   const list = useMemo(() => {
     const v = views.find((x) => x.id === view);
@@ -79,6 +81,38 @@ export default function IndexTable({ rows, columns, views = [], filters = [], te
   const reset = () => { setPage(0); setSelected(new Set()); };
   const toggleSort = (id) => setSort((s) => (s.id !== id ? { id, dir: 'asc' } : s.dir === 'asc' ? { id, dir: 'desc' } : { id: '', dir: 'asc' }));
   const activeFilters = Object.values(chosen).filter(Boolean).length;
+
+  // Keys (§40), when nothing is being typed and no dialog is open: j / k move the highlighted row, Enter opens it,
+  // Space or p previews it (with `peek`), x selects it (with `bulk`).
+  useEffect(() => {
+    const onKey = (e) => {
+      const t = e.target;
+      if (e.metaKey || e.ctrlKey || e.altKey || document.querySelector('[aria-modal="true"]')) return;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON|A)$/.test(t.tagName) && !(e.key === 'j' || e.key === 'k'))) return;
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(t?.tagName)) return;
+      const n = pageRows.length;
+      if (!n || !tbody.current?.offsetParent) return; // the table isn't shown (phone layout)
+      const row = pageRows[cursor];
+      if (e.key === 'j' || e.key === 'k') {
+        e.preventDefault();
+        const next = cursor < 0 ? 0 : Math.max(0, Math.min(n - 1, cursor + (e.key === 'j' ? 1 : -1)));
+        setCursor(next);
+        tbody.current.querySelectorAll('tr')[next]?.scrollIntoView({ block: 'nearest' });
+      } else if (row && e.key === 'Enter') {
+        e.preventDefault();
+        tbody.current.querySelectorAll('tr')[cursor]?.querySelector('td a[href]')?.click();
+      } else if (row && peek && (e.key === ' ' || e.key === 'p')) {
+        e.preventDefault();
+        setPeekId(row.id);
+      } else if (row && bulk && e.key === 'x') {
+        e.preventDefault();
+        setSelected((sel) => { const next = new Set(sel); if (next.has(row.id)) next.delete(row.id); else next.add(row.id); return next; });
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [pageRows, cursor, peek, bulk]);
+  useEffect(() => { setCursor(-1); }, [view, q, chosen, sort, page]);
 
   return (
     <div>
@@ -141,7 +175,36 @@ export default function IndexTable({ rows, columns, views = [], filters = [], te
         </div>
       )}
 
-      <div className="mt-3 overflow-x-auto scroll-thin rounded-[22px] glass">
+      {/* Phones (§40): each row a card, its name and then the next shown columns. */}
+      <ul className="mt-3 space-y-2 md:hidden" aria-label={noun}>
+        {pageRows.map((r) => (
+          <li key={r.id} className={cn('rounded-[18px] glass p-3', selected.has(r.id) && 'ring-1 ring-white/40')}>
+            <div className="flex items-start gap-2">
+              {bulk && (
+                <input type="checkbox" className="mt-2.5" aria-label="Select row" checked={selected.has(r.id)}
+                  onChange={() => setSelected((sel) => { const n = new Set(sel); if (n.has(r.id)) n.delete(r.id); else n.add(r.id); return n; })} />
+              )}
+              <div className="min-w-0 flex-1 font-semibold [&_a]:min-w-0">{visible[0]?.render(r)}</div>
+              {peek && (
+                <button type="button" onClick={() => setPeekId(r.id)} aria-label="Preview" title="Preview"
+                  className="grid h-8 w-8 shrink-0 place-items-center rounded-full chip"><PanelRight className="h-3.5 w-3.5" aria-hidden="true" /></button>
+              )}
+            </div>
+            {visible.length > 1 && (
+              <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2 text-[13px]">
+                {visible.slice(1, 5).map((c) => (
+                  <div key={c.id} className="min-w-0">
+                    <dt className="text-[11px] uppercase tracking-wide dimmer">{c.label}</dt>
+                    <dd className="mt-0.5 min-w-0 truncate">{c.render(r)}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+          </li>
+        ))}
+        {!pageRows.length && <li className="rounded-[18px] glass p-6 text-center dimmer">{rows.length ? `No ${noun} match.` : empty || `No ${noun} yet.`}</li>}
+      </ul>
+      <div className="mt-3 hidden overflow-x-auto scroll-thin rounded-[22px] glass md:block">
         <table className="w-full text-[13.5px]" style={{ minWidth: Math.max(640, visible.length * 150) }}>
           <thead>
             <tr className="text-left text-[12px] dimmer">
@@ -163,9 +226,9 @@ export default function IndexTable({ rows, columns, views = [], filters = [], te
               ))}
             </tr>
           </thead>
-          <tbody>
+          <tbody ref={tbody}>
             {pageRows.map((r) => (
-              <tr key={r.id} className={cn('group border-t rowline hover:bg-white/5', (selected.has(r.id) || peekId === r.id) && 'bg-white/10')}>
+              <tr key={r.id} className={cn('group border-t rowline hover:bg-white/5', (selected.has(r.id) || peekId === r.id) && 'bg-white/10', pageRows[cursor]?.id === r.id && 'shadow-[inset_3px_0_0_var(--accent)] bg-white/[.07]')}>
                 {bulk && (
                   <td className="p-3">
                     <input type="checkbox" aria-label="Select row" checked={selected.has(r.id)}
