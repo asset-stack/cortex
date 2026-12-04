@@ -3555,7 +3555,7 @@ await check('inbox-triage: new mail → Claude → only actions saved (sender, s
 await check('inbox-triage: no API key → 503 (nothing read); not connected → 409; no new mail → nothing sent to Claude; Claude refusing the key → 502 and the read mark stays', async () => {
   let r = await run('inbox-triage', { body: { context }, routes: inboxRoutes() });
   assert.equal(r.status, 503);
-  assert.match(r.data.error, /ANTHROPIC_API_KEY/);
+  assert.match(r.data.error, /KIMI_API_KEY/);
   assert.equal(r.to(INBOX_GMAIL).length, 0);
   r = await run('inbox-triage', { body: {}, env: AI_ENV, routes: inboxRoutes({ [`${RPC}/inbox_job`]: () => reply(200, { on: false }) }) });
   assert.equal(r.status, 409);
@@ -3569,7 +3569,7 @@ await check('inbox-triage: no API key → 503 (nothing read); not connected → 
   assert.equal(r.status, 401);
 });
 
-await check('inbox connect: any staff member, gmail.readonly and gmail.compose (drafts, §44), back to the Dashboard; the callback opts in with inbox_share, and a missing Gmail tick saves nothing', async () => {
+await check('inbox connect: any staff member, gmail.readonly only, back to the Dashboard; the callback opts in with inbox_share, and a missing Gmail tick saves nothing', async () => {
   const staff = { ...ME, admin: false };
   let r = await run('connect', { body: { origin: ORIGIN, purpose: 'inbox' }, routes: { [`${RPC}/google_me`]: () => reply(200, staff) } });
   assert.equal(r.status, 200, r.text);
@@ -3656,43 +3656,31 @@ await check('digestEmail: nothing → null; lists capped at 15; first name; link
 
 // ── Draft reply (§44) ────────────────────────────────────────────────────────────────────────────────────────────
 
-const draftMsg = () => {
-  const m = gmailMessage('m1', '"Pat Example" <Pat@Westbay.example.com>', 'Demo next week?', 'Could you book us a demo by 10 Dec? Thanks', 1764723600000);
-  m.payload.headers.push({ name: 'Message-ID', value: '<abc@mail.example.com>' }, { name: 'References', value: '<zz@mail.example.com>' });
-  return m;
-};
+const draftMsg = () => gmailMessage('m1', '"Pat Example" <Pat@Westbay.example.com>', 'Demo next week?', 'Could you book us a demo by 10 Dec? Thanks', 1764723600000);
 const draftRoutes = (over = {}) => ({
   [`${RPC}/google_token`]: () => reply(200, { email: 'ana@example.com', refresh_token: 'stored-refresh-token', scopes: g.INBOX_SCOPES }),
   [`${INBOX_GMAIL}/messages/m1`]: () => reply(200, draftMsg()),
   [ANTHROPIC]: () => reply(200, { content: [{ type: 'text', text: 'Hi Pat,\n\nHappy to. Does [day] at [time] suit?\n' }] }),
-  [`${INBOX_GMAIL}/drafts`]: () => reply(200, { id: 'r-1', message: { id: 'x', threadId: 't-m1' } }),
   ...over,
 });
 
-await check('inbox-draft: the caller’s own message → Claude (with their steer) → a threaded Gmail draft to the sender; nothing saved in Cortex', async () => {
+await check('inbox-draft: the caller’s own message (read only) → Claude with their steer → the reply back to the screen; nothing written to Gmail or Cortex', async () => {
   const r = await run('inbox-draft', { body: { message_id: 'm1', note: 'Say yes, offer Thursday' }, env: AI_ENV, routes: draftRoutes() });
   assert.equal(r.status, 200, r.text);
-  assert.deepEqual(r.data, { ok: true, draft_id: 'r-1', thread_id: 't-m1' });
+  assert.deepEqual(r.data, { ok: true, to: 'pat@westbay.example.com', subject: 'Re: Demo next week?', text: 'Hi Pat,\n\nHappy to. Does [day] at [time] suit?', thread_id: 't-m1' });
   const prompt = r.to(ANTHROPIC)[0].json().messages[0].content;
   assert.match(prompt, /Could you book us a demo by 10 Dec\? Thanks/);
   assert.match(prompt, /<steer>Say yes, offer Thursday<\/steer>/);
   assert.doesNotMatch(prompt, /old stuff/, 'quoted history stays out');
-  const draft = r.to(`${INBOX_GMAIL}/drafts`)[0].json();
-  assert.equal(draft.message.threadId, 't-m1');
-  const mime = Buffer.from(draft.message.raw, 'base64url').toString();
-  assert.match(mime, /^To: "Pat Example" <pat@westbay\.example\.com>$/m);
-  assert.match(mime, /^Subject: Re: Demo next week\?$/m);
-  assert.match(mime, /^In-Reply-To: <abc@mail\.example\.com>$/m);
-  assert.match(mime, /^References: <zz@mail\.example\.com> <abc@mail\.example\.com>$/m);
-  const body = mime.split('\r\n\r\n').slice(1).join('').replace(/\r\n/g, '');
-  assert.match(Buffer.from(body, 'base64').toString(), /Does \[day\] at \[time\] suit\?/);
+  assert.ok(r.calls.every((c) => c.method === 'GET' || !c.url.startsWith(INBOX_GMAIL)), 'nothing posted to Gmail');
   assert.equal(r.calls.filter((c) => c.url.startsWith(`${SUPABASE}/rest/v1/`) && !c.url.includes('google_token') && !c.url.includes('google_me')).length, 0, 'nothing written to Cortex');
+  assert.equal(g.INBOX_SCOPES, 'openid email https://www.googleapis.com/auth/gmail.readonly', 'no new Google permission');
 });
 
-await check('inbox-draft: no API key → 503; no compose scope → 409 reconnect (nothing read); a bad id → 400; a deleted email → 404; replying to yourself → 409', async () => {
+await check('inbox-draft: no API key → 503; not reading Gmail → 409 reconnect (nothing read); a bad id → 400; a deleted email → 404; replying to yourself → 409', async () => {
   let r = await run('inbox-draft', { body: { message_id: 'm1' }, routes: draftRoutes() });
   assert.equal(r.status, 503);
-  r = await run('inbox-draft', { body: { message_id: 'm1' }, env: AI_ENV, routes: draftRoutes({ [`${RPC}/google_token`]: () => reply(200, { email: 'ana@example.com', refresh_token: 't', scopes: 'openid email https://www.googleapis.com/auth/gmail.readonly' }) }) });
+  r = await run('inbox-draft', { body: { message_id: 'm1' }, env: AI_ENV, routes: draftRoutes({ [`${RPC}/google_token`]: () => reply(200, { email: 'ana@example.com', refresh_token: 't', scopes: 'openid email' }) }) });
   assert.equal(r.status, 409);
   assert.match(r.data.error, /Reconnect your Gmail/);
   assert.equal(r.to(INBOX_GMAIL).length + r.to(ANTHROPIC).length, 0);
@@ -3709,16 +3697,45 @@ await check('inbox-draft: no API key → 503; no compose scope → 409 reconnect
   assert.equal(r.status, 401);
 });
 
-await check('draft helpers: hasGmailCompose (whole entries), replyMime (Re: once, Reply-To first, no header injection)', async () => {
-  assert.equal(g.hasGmailCompose(g.INBOX_SCOPES), true);
-  assert.equal(g.hasGmailCompose('https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.composeX'), false);
-  assert.equal(g.hasGmailCompose('https://mail.google.com/'), true);
-  const m = g.replyMime({ fromEmail: 'ana@example.com', to: 'pat@example.com', subject: 'RE: Hi\r\nBcc: evil@example.com', messageId: 'not-an-id', text: 'x' });
-  assert.match(m, /^Subject: RE: Hi Bcc: evil@example\.com$/m);
-  assert.doesNotMatch(m, /^Bcc:/m);
-  assert.doesNotMatch(m, /In-Reply-To|References/);
-  assert.match(g.INBOX_SCOPES, /gmail\.readonly/);
-  assert.match(g.INBOX_SCOPES, /gmail\.compose/);
+await check('replySubject: "Re:" once, one line, capped', async () => {
+  assert.equal(g.replySubject('Hello'), 'Re: Hello');
+  assert.equal(g.replySubject('RE: Hello'), 'RE: Hello');
+  assert.equal(g.replySubject('Hi\r\nBcc: x@example.com'), 'Re: Hi Bcc: x@example.com');
+  assert.equal(g.replySubject('x'.repeat(400)).length, 200);
+});
+
+// ── Kimi (Moonshot AI) as the model (§45) ───────────────────────────────────────────────────────────────────────
+
+const KIMI = 'https://api.moonshot.ai/v1/chat/completions';
+const KIMI_ENV = { ...ENV, KIMI_API_KEY: 'sk-kimi-test' };
+const kimiReply = (text) => () => reply(200, { choices: [{ message: { role: 'assistant', content: text } }] });
+
+await check('kimi: KIMI_API_KEY → Chat Completions at api.moonshot.ai (Bearer, kimi-k3, system + user); preferred over Anthropic; triage and draft both use it', async () => {
+  const triageText = '[{"id":"m1","category":"action","task":"Book Westbay a demo","summary":"Pat wants a demo","due":"","priority":"High","owner":"u-josh"}]';
+  let r = await run('inbox-triage', { body: { context }, env: { ...KIMI_ENV, ANTHROPIC_API_KEY: 'sk-ant-test' }, routes: inboxRoutes({ [KIMI]: kimiReply(triageText) }) });
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual(r.data, { ok: true, read: 3, suggested: 1 });
+  assert.equal(r.to(ANTHROPIC).length, 0, 'Kimi first when both keys are set');
+  const call = r.to(KIMI)[0];
+  assert.equal(call.headers.get('authorization'), 'Bearer sk-kimi-test');
+  const sent = call.json();
+  assert.equal(sent.model, 'kimi-k3');
+  assert.deepEqual(sent.messages.map((m) => m.role), ['system', 'user']);
+  assert.match(sent.messages[1].content, /Could you book us a demo/);
+  r = await run('inbox-draft', { body: { message_id: 'm1' }, env: { ...KIMI_ENV, KIMI_MODEL: 'kimi-k3-mini' }, routes: draftRoutes({ [KIMI]: kimiReply('Hi Pat, sure.') }) });
+  assert.deepEqual([r.status, r.data.text, r.to(KIMI)[0].json().model], [200, 'Hi Pat, sure.', 'kimi-k3-mini']);
+});
+
+await check('kimi: MOONSHOT_API_KEY works too; KIMI_BASE_URL (https only) moves the endpoint; a refused key → 502 naming KIMI_API_KEY, nothing saved', async () => {
+  const cn = 'https://api.moonshot.cn/v1/chat/completions';
+  let r = await run('inbox-draft', { body: { message_id: 'm1' }, env: { ...ENV, MOONSHOT_API_KEY: 'k', KIMI_BASE_URL: 'https://api.moonshot.cn/v1/' }, routes: draftRoutes({ [cn]: kimiReply('Hello') }) });
+  assert.deepEqual([r.status, r.to(cn).length], [200, 1]);
+  r = await run('inbox-draft', { body: { message_id: 'm1' }, env: { ...KIMI_ENV, KIMI_BASE_URL: 'http://evil.example.com' }, routes: draftRoutes({ [KIMI]: kimiReply('Hello') }) });
+  assert.deepEqual([r.status, r.to(KIMI).length], [200, 1], 'a non-https base is ignored');
+  r = await run('inbox-triage', { body: {}, env: KIMI_ENV, routes: inboxRoutes({ [KIMI]: () => reply(401, { error: { type: 'invalid_authentication_error', message: 'bad key' } }) }) });
+  assert.equal(r.status, 502);
+  assert.match(r.data.error, /KIMI_API_KEY/);
+  assert.equal(r.to(`${RPC}/inbox_save`).length, 0);
 });
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed');

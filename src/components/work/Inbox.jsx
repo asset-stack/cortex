@@ -1,9 +1,9 @@
-// The AI inbox on your own Dashboard (docs/PHASE2.md §33): tasks Claude suggests from your new Gmail. Accept puts one on
+// The AI inbox on your own Dashboard (docs/PHASE2.md §33): tasks the AI model (Kimi, §45) suggests from your new Gmail. Accept puts one on
 // a board (with your edits), Dismiss hides it, and each links back to its thread in Gmail. Connect your Gmail (read only)
-// to start; it checks when the Dashboard opens and every 10 minutes while it stays open. Draft reply (§44) has Claude
-// write a reply, saved as a draft in that thread of your Gmail for you to check and send.
+// to start; it checks when the Dashboard opens and every 10 minutes while it stays open. Draft reply (§44) has the AI
+// write a reply to edit, copy or open in Gmail's compose window (nothing is saved anywhere).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, ExternalLink, Inbox as InboxIcon, Loader2, Pencil, RefreshCw, Reply, X } from 'lucide-react';
+import { Check, ChevronDown, Copy, ExternalLink, Inbox as InboxIcon, Loader2, Pencil, RefreshCw, Reply, X } from 'lucide-react';
 import { useStore, useUsers } from '@/data/store';
 import { PRIORITY } from '@/data/boards';
 import { useAccess } from '@/lib/access';
@@ -42,7 +42,7 @@ export default function Inbox() {
     const r = await actions.checkInbox();
     setBusy(false);
     if (r.ok) setNote(r.read ? `Read ${r.read} new email${r.read === 1 ? '' : 's'}${r.suggested ? `, ${r.suggested} to do` : ', nothing to do'}.` : 'No new mail.');
-    else if (/ANTHROPIC_API_KEY/.test(r.error || '')) setError(access.isAdmin ? 'Add ANTHROPIC_API_KEY to the google function’s secrets in Supabase to turn the AI inbox on.' : 'An admin needs to finish setting up the AI inbox.');
+    else if (/(KIMI|ANTHROPIC)_API_KEY/.test(r.error || '') && /set up yet/.test(r.error || '')) setError(access.isAdmin ? 'Add KIMI_API_KEY to the google function’s secrets in Supabase to turn the AI inbox on.' : 'An admin needs to finish setting up the AI inbox.');
     else setError(r.error || 'Couldn’t read your inbox.');
   }, [actions, busy, access.isAdmin]);
 
@@ -97,7 +97,7 @@ export default function Inbox() {
         <div className="mt-3">
           {!status.connected && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl chip px-4 py-3">
-              <span className="dim">Connect your Gmail and Claude turns emails that need doing into tasks.</span>
+              <span className="dim">Connect your Gmail and AI turns emails that need doing into tasks.</span>
               <button type="button" onClick={connect} className="btn-primary rounded-full px-4 h-9 font-semibold">Connect Gmail</button>
             </div>
           )}
@@ -128,11 +128,20 @@ export default function Inbox() {
 function Suggestion({ x, users, state, actions, access, editing, onEdit, added, onAdded, onReconnect }) {
   const [drafting, setDrafting] = useState(false); // the steer box is open
   const [steer, setSteer] = useState('');
-  const [draft, setDraft] = useState(null); // { busy } | { ok, thread_id } | { error, reconnect }
+  const [draft, setDraft] = useState(null); // { busy } | { ok, to, subject, text } | { error, reconnect }
+  const [reply, setReply] = useState(''); // the reply, as edited
+  const [copied, setCopied] = useState(false);
   const makeDraft = async () => {
     setDraft({ busy: true });
-    setDraft(await actions.draftReply(x.id, steer));
+    const r = await actions.draftReply(x.id, steer);
+    setDraft(r);
+    if (r.ok) { setReply(r.text); setCopied(false); }
   };
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(reply); setCopied(true); } catch { setCopied(false); }
+  };
+  // Gmail's compose window, filled in (a new message to the sender; very long replies are copied instead).
+  const compose = draft?.ok ? `https://mail.google.com/mail/?${new URLSearchParams({ view: 'cm', fs: '1', to: draft.to, su: draft.subject, body: reply })}` : '';
   const targets = (state.boards || []).filter((b) => access.canEditBoard(b));
   const home = personalBoard(state, x.owner) && access.canEditBoard(personalBoard(state, x.owner)) ? personalBoard(state, x.owner)
     : personalBoard(state, state.me) || targets.find((b) => b.module === 'projects') || targets[0];
@@ -184,18 +193,28 @@ function Suggestion({ x, users, state, actions, access, editing, onEdit, added, 
       {drafting && (
         <div className="mt-3 flex flex-col gap-2">
           <div className="flex flex-col gap-2 sm:flex-row">
-            <input className="field flex-1" aria-label="What should the reply say?" placeholder="What should the reply say? (optional)" maxLength={500}
+            <input className="field flex-1" aria-label="What should the reply say?" placeholder="What should it say? (optional)" maxLength={500}
               value={steer} onChange={(e) => setSteer(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !draft?.busy) makeDraft(); }} />
             <button type="button" onClick={makeDraft} disabled={draft?.busy} className="btn-primary inline-flex h-10 items-center justify-center gap-1.5 rounded-full px-4 text-[13px] font-semibold disabled:opacity-60">
               {draft?.busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Reply className="h-4 w-4" aria-hidden="true" />}
-              {draft?.ok ? 'Draft again' : 'Draft in Gmail'}
+              {draft?.ok ? 'Draft again' : 'Draft reply'}
             </button>
           </div>
           {draft?.ok && (
-            <p role="status" className="flex items-center gap-1.5 text-[12.5px] text-emerald-300">
-              <Check className="h-3.5 w-3.5" aria-hidden="true" />Draft saved in Gmail.
-              <a href={`https://mail.google.com/mail/u/0/#all/${encodeURIComponent(draft.thread_id || x.threadId)}`} target="_blank" rel="noreferrer" className="font-semibold underline-offset-2 hover:underline">Open it</a>
-            </p>
+            <div className="flex flex-col gap-2">
+              <textarea className="field min-h-[140px] text-[13.5px] leading-relaxed" aria-label="Reply" value={reply} onChange={(e) => { setReply(e.target.value); setCopied(false); }} />
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="button" onClick={copy} className="inline-flex h-9 items-center gap-1.5 rounded-full chip px-3.5 text-[13px] font-semibold">
+                  {copied ? <Check className="h-4 w-4 text-emerald-300" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}{copied ? 'Copied' : 'Copy'}
+                </button>
+                {compose.length < 8000 && (
+                  <a href={compose} target="_blank" rel="noreferrer" className="inline-flex h-9 items-center gap-1.5 rounded-full chip px-3.5 text-[13px] font-semibold">
+                    <ExternalLink className="h-4 w-4" aria-hidden="true" />Open in Gmail
+                  </a>
+                )}
+                <span className="text-[12px] dimmer">To {draft.to}</span>
+              </div>
+            </div>
           )}
           {draft?.error && (
             <p role="alert" className="text-[12.5px] text-rose-200">

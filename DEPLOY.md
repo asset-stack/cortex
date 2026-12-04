@@ -102,15 +102,13 @@ fields stay off and admins see a notice naming the file), so run it whenever you
 `select count(*) from information_schema.columns where table_name = 'deals' and column_name = 'company_id';`, which gives 1.
 **The AI inbox** (`docs/PHASE2.md` §33): run `0020_inbox.sql` (any time; check with
 `select to_regclass('public.inbox_suggestions');`), then in Supabase → Edge Functions → google → Secrets add
-`ANTHROPIC_API_KEY` (an Anthropic API key; optionally `ANTHROPIC_MODEL`), paste the updated
-`supabase/functions/google/index.ts` into the function and deploy it. In Google Cloud → OAuth consent screen → Data access,
-make sure `gmail.readonly` is listed (it already is if outreach mailboxes are connected). Each person then clicks
+`KIMI_API_KEY` (a Kimi Open Platform key from platform.kimi.ai; optionally `KIMI_MODEL`, default `kimi-k3`, and
+`KIMI_BASE_URL` for the China endpoint; `docs/PHASE2.md` §45), paste the updated `supabase/functions/google/index.ts` into
+the function and deploy it. `ANTHROPIC_API_KEY` still works instead, if there's no Kimi key. Nothing changes in Google
+Cloud: the inbox uses the `gmail.readonly` access already set up for the outreach mailboxes. Each person then clicks
 **Connect Gmail** on their Dashboard.
 
-**Draft reply** (`docs/PHASE2.md` §44): in Google Cloud → OAuth consent screen → Data access, add
-`https://www.googleapis.com/auth/gmail.compose`; paste the updated `supabase/functions/google/index.ts` into the function
-and deploy it (the same redeploy as the AI inbox's). Then each person clicks **Reconnect Gmail** on a suggestion (or
-Disconnect and Connect on the Dashboard) once, so their connection can save drafts.
+**Draft reply** (`docs/PHASE2.md` §44) comes with the same redeploy and needs nothing more: no new Google permission.
 
 **Automations** (`docs/PHASE2.md` §35): run `0021_rules.sql` (any time; check with
 `select to_regclass('public.automation_rules');`), then add rules in Settings → Automations.

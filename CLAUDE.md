@@ -119,11 +119,11 @@ setup steps are in `DEPLOY.md`.
   in the store's demo mode).
 - **The AI inbox (0020, `docs/PHASE2.md` §33)**: each person's own Gmail (connect purpose `inbox`, gmail.readonly, any
   staff member) is read by the `google` function's `inbox-triage` for the caller only; message text is read in memory and
-  sent to Claude (Anthropic API, `ANTHROPIC_API_KEY` function secret), never stored or logged: `inbox_suggestions` keeps
+  sent to the AI model (Kimi, `KIMI_API_KEY`, §45; else Anthropic, `ANTHROPIC_API_KEY`; function secrets), never stored or logged: `inbox_suggestions` keeps
   sender, Claude's summary, the suggested task, matches and Gmail ids, private to its person (RLS `user_id = auth.uid()`).
   The app never creates suggestions; Accept (`acceptSuggestion`) makes a board task through the board's own rules.
-  Draft reply (§44, route `inbox-draft`, `gmail.compose`) saves a reply as a draft in the person's own Gmail, never sends,
-  and keeps nothing in Cortex or the logs.
+  Draft reply (§44, route `inbox-draft`) returns a reply to the person's screen (copy or open in Gmail's compose window):
+  read-only Gmail, never writes to Gmail, keeps nothing in Cortex or the logs. No new Google permission.
 - **Calendar (0009)** has no module key: `collectEntries()` (`src/lib/calendar.js`) gathers what each source already
   lets the viewer see, with that source's rule (boards: `canViewBoard`; invoices and contracts: Clients view; team events
   and Google meetings: everyone). `calendar_events` is synced (anyone adds; the creator or an admin edits and deletes).

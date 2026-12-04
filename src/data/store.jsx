@@ -1516,9 +1516,9 @@ function createActions(mutate, mode) {
         deals: open.slice(0, 500).map((x) => ({ id: x.id, name: x.name, companyId: x.companyId || '' })),
       } });
     },
-    // Draft reply (§44): Claude writes a reply to one of my suggestions' emails, steered by `note`, and the google function
-    // saves it as a draft in that thread of my own Gmail. Nothing is kept in Cortex. → { ok, draft_id, thread_id } |
-    // { ok: false, error, reconnect? }
+    // Draft reply (§44): the AI model (Kimi, §45) writes a reply to one of my suggestions' emails, steered by `note` (the google function
+    // reads it with my read-only Gmail access). The reply comes back to the screen only: nothing is written to Gmail or kept
+    // in Cortex. → { ok, to, subject, text, thread_id } | { ok: false, error, reconnect? }
     draftReply: async (id, note = '') => {
       const x = mode.read((st) => (st.inbox || []).find((v) => v.id === id && v.user === st.me));
       if (!x?.messageId) return { ok: false, error: 'That email can’t be found any more.' };

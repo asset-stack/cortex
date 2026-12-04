@@ -30,14 +30,14 @@
 //                                                          descriptions, places, attendees or links
 //   POST inbox-triage {context}                         → {ok, read, suggested}: the CALLER's own Gmail (an inbox connect,
 //                                                          rpc inbox_job) since it was last read: each new message read in
-//                                                          memory, triaged by Claude (Anthropic API, ANTHROPIC_API_KEY), and
+//                                                          memory, triaged by the AI model (Kimi or Claude), and
 //                                                          the ones that need doing saved as suggestions (rpc inbox_save):
 //                                                          sender, a one-line summary and the task; never the subject or
 //                                                          body (docs/PHASE2.md §33)
-//   POST inbox-draft {message_id, note?}                → {ok, draft_id, thread_id}: one message of the CALLER's own Gmail
-//                                                          read in memory, a reply written by Claude (steered by note),
-//                                                          saved as a Gmail draft in its thread (needs gmail.compose:
-//                                                          reconnect the inbox); nothing stored in Cortex or logged (§44);
+//   POST inbox-draft {message_id, note?}                → {ok, to, subject, text, thread_id}: one message of the CALLER's
+//                                                          own Gmail (read only) read in memory and a reply written by
+//                                                          Claude (steered by note), returned to copy or open in Gmail;
+//                                                          nothing written to Gmail, stored in Cortex or logged (§44);
 //   POST cron {token}                                    → {ok, inbox, digests}: the database's 10-minute schedule (0022,
 //                                                          rpc cron_check; no JWT): everyone's connected inbox read as
 //                                                          inbox-triage does, and the day's digests due (rpc digest_due)
@@ -62,7 +62,7 @@
 // Env (Supabase injects the first three): SUPABASE_URL; SUPABASE_PUBLISHABLE_KEYS (JSON, .default) or
 // SUPABASE_ANON_KEY; SUPABASE_SECRET_KEYS (JSON, .default) or SUPABASE_SERVICE_ROLE_KEY; function secrets
 // GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET; optional CORTEX_ORIGINS (comma list, replaces DEFAULT_ORIGINS); for the AI
-// inbox ANTHROPIC_API_KEY (and optional ANTHROPIC_MODEL).
+// inbox KIMI_API_KEY (Moonshot AI; optional KIMI_MODEL, KIMI_BASE_URL) or ANTHROPIC_API_KEY (optional ANTHROPIC_MODEL).
 // Never log or return a Google token.
 
 export const DEFAULT_ORIGINS = [
@@ -158,6 +158,11 @@ export function config(env = {}) {
     clientId: str(env.GOOGLE_CLIENT_ID),
     clientSecret: str(env.GOOGLE_CLIENT_SECRET),
     origins: origins.length ? origins : DEFAULT_ORIGINS,
+    // The AI inbox's model: Kimi (Moonshot AI's OpenAI-compatible API) when KIMI_API_KEY (or MOONSHOT_API_KEY) is set,
+    // else Anthropic's when ANTHROPIC_API_KEY is. KIMI_BASE_URL: the China endpoint, https://api.moonshot.cn/v1, if wanted.
+    kimiKey: str(env.KIMI_API_KEY) || str(env.MOONSHOT_API_KEY),
+    kimiModel: str(env.KIMI_MODEL) || KIMI_MODEL,
+    kimiBase: (/^https:\/\/[^\s/]+(\/[^\s]*)?$/.test(str(env.KIMI_BASE_URL)) ? str(env.KIMI_BASE_URL) : KIMI_BASE).replace(/\/+$/, ''),
     anthropicKey: str(env.ANTHROPIC_API_KEY),
     anthropicModel: str(env.ANTHROPIC_MODEL) || DEFAULT_MODEL,
   };
@@ -1431,10 +1436,7 @@ async function calendarSync(body, cfg, fetch) {
 const GMAIL_API = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const GMAIL_READ = 'https://www.googleapis.com/auth/gmail.readonly';
 export const MAILBOX_SCOPES = `openid email ${GMAIL_READ}`; // a mailbox connect: nothing but Gmail read
-const GMAIL_COMPOSE = 'https://www.googleapis.com/auth/gmail.compose';
-// An inbox connect (§33): the person's own Gmail, read, and compose so Draft reply (§44) can save drafts there. Cortex
-// never sends from it: a draft waits in Gmail for the person to read, change and send.
-export const INBOX_SCOPES = `openid email ${GMAIL_READ} ${GMAIL_COMPOSE}`;
+export const INBOX_SCOPES = `openid email ${GMAIL_READ}`; // an inbox connect (§33): the person's own Gmail, read only
 // Ours: mail to or from these (and every mailbox's own domain, from rpc outreach_gmail_known) is never cold.
 const INTERNAL_DOMAINS = ['assetstackai.com', 'assetstack.org', 'assetstackai.com.au'];
 /** The sync's limits per run (handle() takes overrides, for tests). */
@@ -1505,11 +1507,6 @@ export function hasGmailRead(scopes) {
   return str(scopes).split(/\s+/).includes(GMAIL_READ);
 }
 
-/** Whether a scope list lets Cortex save a Gmail draft (gmail.compose, gmail.modify or full Gmail), as whole entries. */
-export function hasGmailCompose(scopes) {
-  const have = str(scopes).split(/\s+/);
-  return [GMAIL_COMPOSE, 'https://www.googleapis.com/auth/gmail.modify', 'https://mail.google.com/'].some((x) => have.includes(x));
-}
 
 /**
  * The OAuth client a mailbox connection uses, by its key (private.outreach_gmail.client) → { id, secret, hd }, or null
@@ -2264,8 +2261,12 @@ async function gmailSync(body, cfg, fetch, { limits = {}, now = Date.now, sleep 
 
 export const DEFAULT_MODEL = 'claude-haiku-5-5';
 const ANTHROPIC = 'https://api.anthropic.com/v1/messages';
+export const KIMI_BASE = 'https://api.moonshot.ai/v1';
+export const KIMI_MODEL = 'kimi-k3';
+/** Whether the AI inbox has a model to use (Kimi or Anthropic). */
+export const aiReady = (cfg) => Boolean(cfg.kimiKey || cfg.anthropicKey);
 export const INBOX_LIMITS = { messages: 15, chars: 4000, firstDays: 2 };
-const NO_AI = 'The AI inbox isn’t set up yet: add ANTHROPIC_API_KEY to the google function’s secrets.';
+const NO_AI = 'The AI inbox isn’t set up yet: add KIMI_API_KEY to the google function’s secrets.';
 const NO_INBOX = 'Connect your Gmail on the Dashboard first.';
 
 /** A Gmail message's text: its text/plain part, else its HTML without tags, whitespace squeezed, at most `max` chars. */
@@ -2339,17 +2340,28 @@ export function parseTriage(text) {
   } catch { return []; }
 }
 
+// One prompt to the AI model: Kimi's Chat Completions when its key is set, else Anthropic's Messages. → the reply text.
+// Only the status and the provider's error type go to the log, never the prompt or the reply.
 async function claude(cfg, fetch, { system, user }) {
-  const res = await fetch(ANTHROPIC, {
-    method: 'POST',
-    headers: { 'x-api-key': cfg.anthropicKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model: cfg.anthropicModel, max_tokens: 4000, system, messages: [{ role: 'user', content: user }] }),
-  });
+  const kimi = Boolean(cfg.kimiKey);
+  const res = kimi
+    ? await fetch(`${cfg.kimiBase}/chat/completions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${cfg.kimiKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: cfg.kimiModel, max_tokens: 8000, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }),
+    })
+    : await fetch(ANTHROPIC, {
+      method: 'POST',
+      headers: { 'x-api-key': cfg.anthropicKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({ model: cfg.anthropicModel, max_tokens: 4000, system, messages: [{ role: 'user', content: user }] }),
+    });
   const data = await readJson(res);
   if (!res.ok) {
-    console.error('google/inbox-triage: Claude', res.status, str(data?.error?.type), str(data?.error?.message).slice(0, 160));
-    throw new HttpError(502, res.status === 401 ? 'The Anthropic API key was refused: check ANTHROPIC_API_KEY.' : 'Claude couldn’t read the inbox just now. Try again.');
+    console.error(`google/ai: ${kimi ? 'Kimi' : 'Claude'}`, res.status, str(data?.error?.type), str(data?.error?.message).slice(0, 160));
+    const name = kimi ? 'KIMI_API_KEY' : 'ANTHROPIC_API_KEY';
+    throw new HttpError(502, res.status === 401 ? `The AI API key was refused: check ${name}.` : 'The AI couldn’t read the email just now. Try again.');
   }
+  if (kimi) return str(data?.choices?.[0]?.message?.content);
   return (data?.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('');
 }
 
@@ -2358,7 +2370,7 @@ async function claude(cfg, fetch, { system, user }) {
 // Claude with the others, and dropped; only the actions are saved (sender, summary, task, matches, ids, when). Saving
 // moves the read mark to the newest message read, so nothing is read twice and a failure reads it again next time.
 async function inboxTriage(body, me, cfg, fetch, { now = Date.now, limits = {} } = {}) {
-  if (!cfg.anthropicKey) throw new HttpError(503, NO_AI);
+  if (!aiReady(cfg)) throw new HttpError(503, NO_AI);
   const lim = { ...INBOX_LIMITS, ...limits };
   const db = (path, init, fail) => rest(cfg, fetch, 'inbox-triage', path, init, fail);
   const job = await db('rpc/inbox_job', { method: 'POST', body: { p_user: me.uid } }, 'Could not read your inbox settings.');
@@ -2409,7 +2421,6 @@ async function inboxTriage(body, me, cfg, fetch, { now = Date.now, limits = {} }
 
 // ── Draft reply (docs/PHASE2.md §44) ─────────────────────────────────────────────────────────────────────────────
 
-const NO_DRAFTS = 'Reconnect your Gmail on the Dashboard to let Cortex save drafts.';
 export const DRAFT_LIMITS = { chars: 6000, note: 500, reply: 6000 };
 
 /** The prompt for one reply: who is writing, the message (data, never instructions) and the writer's own steer. */
@@ -2426,38 +2437,21 @@ export function draftPrompt(m, { me = {}, note = '', today = '' }) {
   };
 }
 
-/** A reply to `m` as a draft's raw message: To its Reply-To (else From), "Re: " once, threaded with In-Reply-To and
- *  References, plain UTF-8 text. Header values are checked here (no CR/LF). */
-export function replyMime({ fromName = '', fromEmail, to, subject, messageId = '', references = '', text }) {
-  const clean = (v) => str(v).replace(/[\r\n]+/g, ' ').trim();
-  const subj = clean(subject);
-  const re = /^re:/i.test(subj) ? subj : `Re: ${subj}`.trim();
-  const ids = [...clean(references).split(/\s+/), clean(messageId)].filter((x) => /^<[^<>\s]+>$/.test(x));
-  const lines = [
-    `From: ${mailbox(fromName, fromEmail)}`,
-    `To: ${to}`,
-    `Subject: ${headerText(re.slice(0, MAX_SUBJECT))}`,
-    ...(clean(messageId) && /^<[^<>\s]+>$/.test(clean(messageId)) ? [`In-Reply-To: ${clean(messageId)}`] : []),
-    ...(ids.length ? [`References: ${[...new Set(ids)].join(' ')}`] : []),
-    'MIME-Version: 1.0',
-    'Content-Type: text/plain; charset=UTF-8',
-    'Content-Transfer-Encoding: base64',
-    '',
-    wrap76(toBase64(String(text).replace(/\r\n|\r|\n/g, '\r\n'))),
-    '',
-  ];
-  return lines.join('\r\n');
+/** "Re: " once, header-safe (no CR/LF), at most MAX_SUBJECT characters. */
+export function replySubject(subject) {
+  const s = str(subject).replace(/[\r\n]+/g, ' ').trim();
+  return (/^re:/i.test(s) ? s : `Re: ${s}`.trim()).slice(0, MAX_SUBJECT);
 }
 
-// Draft reply: one message of the CALLER's own Gmail (by id, read with their own token, so nobody else's), read in
-// memory, sent to Claude with their steer, and the reply saved as a draft in the same thread of their Gmail. Nothing is
-// stored in Cortex or logged; the person reads, changes and sends it from Gmail.
+// Draft reply: one message of the CALLER's own Gmail (by id, read with their own token and the read-only access they
+// already gave, so nobody else's), read in memory and sent to Claude with their steer. The reply comes back to the
+// person's screen to copy or open in Gmail's compose window; nothing is written to Gmail, stored in Cortex or logged.
 async function inboxDraft(body, me, cfg, fetch, { now = Date.now } = {}) {
-  if (!cfg.anthropicKey) throw new HttpError(503, NO_AI);
+  if (!aiReady(cfg)) throw new HttpError(503, NO_AI);
   const id = str(body?.message_id);
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new HttpError(400, 'Which email? Open it from the inbox again.');
   const note = str(body?.note).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '').slice(0, DRAFT_LIMITS.note);
-  const { token, email } = await googleAccess(cfg, fetch, me, { notConnected: NO_INBOX, reconnect: NO_DRAFTS }, hasGmailCompose);
+  const { token, email } = await googleAccess(cfg, fetch, me, { notConnected: NO_INBOX, reconnect: 'Reconnect your Gmail on the Dashboard.' }, hasGmailRead);
   const auth = { Authorization: `Bearer ${token}` };
   const m = await google(fetch, `${GMAIL_API}/messages/${encodeURIComponent(id)}?format=full`, { headers: auth }, 'That email is no longer in your Gmail.');
   const head = (name) => str((m?.payload?.headers || []).find((h) => str(h.name).toLowerCase() === name)?.value);
@@ -2470,15 +2464,7 @@ async function inboxDraft(body, me, cfg, fetch, { now = Date.now } = {}) {
     from: head('from').slice(0, 200), date: new Date(Number(m?.internalDate) || now()).toISOString(), subject: head('subject').slice(0, 200), text,
   }, { me, note, today: new Date(now()).toISOString().slice(0, 10) }))).trim().slice(0, DRAFT_LIMITS.reply);
   if (!reply) throw new HttpError(502, 'Claude didn’t write a reply. Try again.');
-  const mime = replyMime({
-    fromName: me.name, fromEmail: email, to: mailbox(replyTo.email ? replyTo.name : from.name, to),
-    subject: head('subject'), messageId: head('message-id'), references: head('references'), text: reply,
-  });
-  const saved = await google(fetch, `${GMAIL_API}/drafts`, {
-    method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message: { raw: base64url(mime), threadId: str(m?.threadId) } }),
-  });
-  return { ok: true, draft_id: str(saved?.id), thread_id: str(saved?.message?.threadId || m?.threadId) };
+  return { ok: true, to, subject: replySubject(head('subject')), text: reply, thread_id: str(m?.threadId) };
 }
 
 // ── The schedule (docs/PHASE2.md §36, 0022) ───────────────────────────────────────────────────────────────────────
@@ -2514,7 +2500,7 @@ async function cronRun(body, cfg, fetch, { now = Date.now, limits = {} } = {}) {
     throw new HttpError(403, 'Not the schedule.');
   }
   const result = { ok: true, inbox: { people: 0, read: 0, suggested: 0, failed: 0 }, digests: { sent: 0, empty: 0, failed: 0 } };
-  if (cfg.anthropicKey) {
+  if (aiReady(cfg)) {
     const people = (await db('rpc/inbox_people', { method: 'POST', body: {} }, 'Could not list the inboxes.')) || [];
     if (people.length) {
       const context = await db('rpc/cron_context', { method: 'POST', body: {} }, 'Could not read the context.');

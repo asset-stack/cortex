@@ -1547,7 +1547,7 @@ version that uses it. The `google` Edge Function (§9) gains the route `outreach
 - **Read** (google `inbox-triage`, the caller's own mail only): while their Dashboard is open, on opening and every 10
   minutes, and on **Check now**. New mail since the read mark (`inbox_checked_at`; the first time the last two days), at
   most 15 messages, Inbox only, not Promotions / Social / Forums. Each message's text (plain, else HTML stripped, quoted
-  history cut, 4,000 characters) goes to Claude (`ANTHROPIC_API_KEY`, model `ANTHROPIC_MODEL` or `DEFAULT_MODEL`) with
+  history cut, 4,000 characters) goes to the AI model (§45: Kimi with `KIMI_API_KEY`, else Claude with `ANTHROPIC_API_KEY`) with
   today's date and the team; Claude answers action / fyi / ignore and, for an action, the task, a one-line summary, due,
   priority and owner. Own mail is never sent. Only actions are saved (rpc `inbox_save`), with the sender matched to a
   contact (email) or company (domain, never webmail) and that company's one open deal from what the caller sees
@@ -1562,7 +1562,7 @@ version that uses it. The `google` Edge Function (§9) gains the route `outreach
 - **Private**: `inbox_suggestions` RLS lets only its person read and write their rows (admins included); `inbox_protect`
   keeps what Claude wrote; `inbox_share` / `inbox_job` / `inbox_save` are the function's (secret key).
 - **Order**: the release works before 0020 (`since: '0020_inbox.sql'`: the Inbox stays hidden); after 0020 without
-  `ANTHROPIC_API_KEY` it says what to add. The demo shows sample suggestions (`inboxDemo` in the seed).
+  AI key (§45) it says what to add. The demo shows sample suggestions (`inboxDemo` in the seed).
 - **Tests**: `scripts/test-db.mjs` §134; `scripts/test-google.mjs` *inbox-…*; `scripts/test-sync.mjs` fixture.
 
 ## 34. The morning brief and the installable app (no migration)
@@ -1602,7 +1602,7 @@ version that uses it. The `google` Edge Function (§9) gains the route `outreach
   Cortex after 0022 (`ScheduleRegister` in `App.jsx` → store `registerSchedule` → rpc `cron_set_url`, only an
   `https://<ref>.supabase.co` address); the token is random, made by 0022 in `private.cron_settings`, and the function
   checks it with rpc `cron_check` (secret key). Nothing to type in.
-- **`cron` route** (no JWT; the token instead): with `ANTHROPIC_API_KEY`, everyone whose inbox is connected
+- **`cron` route** (no JWT; the token instead): with an AI key (§45), everyone whose inbox is connected
   (rpc `inbox_people`, least recently read first, up to 20 a run, within 50 s) is read exactly as `inbox-triage` reads
   the caller's, with what the database knows to match senders (rpc `cron_context`). Then the digests due
   (rpc `digest_due`: active people with an email, weekdays from 07:30 their time, once a day): their overdue tasks and
@@ -1681,18 +1681,29 @@ name), `autoMap` gives it back to the name.
   brief; Reports' **Closed by month** (won amount, won and lost, average days from added to won) and the average days to
   win; the funnel counts a lost deal up to the stage it was lost from.
 
-## 44. Draft reply (no migration; the google function and a Gmail reconnect)
+## 44. Draft reply (no migration; the google function, no new Google permission)
 
 - **What**: on an AI inbox suggestion (§33), the reply button opens a box for what the reply should say (optional) and
-  **Draft in Gmail**. The google function's `inbox-draft` reads that one message from the person's own Gmail (with their
-  own token, so nobody else's), has Claude write the reply (`draftPrompt()`: plain text, short, no invented facts,
-  `[placeholders]` for what only the writer knows, the email and the steer are data), and saves it as a **draft** in the
-  same thread (`replyMime()`: to its Reply-To else From, "Re:" once, In-Reply-To and References). Cortex never sends it:
-  the person reads, changes and sends it from Gmail (Open it).
-- **Privacy**: as §33, the message and the reply are only in memory; nothing goes into Cortex's database or the logs.
-- **Scope**: an inbox connect now asks for `gmail.compose` as well as `gmail.readonly` (`INBOX_SCOPES`). A connection from
-  before (read only) answers 409 "Reconnect your Gmail…", and the suggestion shows **Reconnect Gmail**. Triage still
-  needs only `gmail.readonly`.
+  **Draft reply**. The google function's `inbox-draft` reads that one message from the person's own Gmail with the
+  read-only access they already gave (their own token, so nobody else's) and has the AI model (§45) write the reply
+  (`draftPrompt()`: plain text, short, no invented facts, `[placeholders]` for what only the writer knows; the email and
+  the steer are data). The reply comes back to the screen in an editable box with **Copy** and **Open in Gmail** (Gmail's
+  compose window filled in: to the Reply-To else the sender, `replySubject()` "Re:" once). Cortex never writes to Gmail
+  and never sends.
+- **Privacy**: as §33, the message and the reply are only in memory and on the person's screen; nothing goes into
+  Cortex's database or the logs.
+- **Why not a Gmail draft**: that needs `gmail.compose`, a change to the Google OAuth setup the owner chose not to make
+  (2026-12-04). `INBOX_SCOPES` stays `gmail.readonly`.
 - **Before the function is redeployed** the route doesn't exist ("Not found."): the store says an admin needs to
   redeploy it. Demo mode: "Google works in live mode only."
+
+## 45. Kimi as the AI model (no migration; function secrets)
+
+- **Why** (owner, 2026-12-04): use a Kimi API key rather than Anthropic's.
+- The google function's AI calls (`claude()`: triage §33, draft reply §44, the schedule §36) use **Kimi** (Moonshot AI's
+  OpenAI-compatible Chat Completions, `https://api.moonshot.ai/v1/chat/completions`, Bearer key, model `kimi-k3`) when
+  `KIMI_API_KEY` (or `MOONSHOT_API_KEY`) is set; else Anthropic's Messages with `ANTHROPIC_API_KEY`; else the inbox says
+  what to add. Optional: `KIMI_MODEL`; `KIMI_BASE_URL` (https only, e.g. the China endpoint `https://api.moonshot.cn/v1`).
+- The prompts are the same for both; only the status and the provider's error type are logged, never a prompt or reply.
+- Email text sent for triage and drafts goes to Moonshot AI's API under Kimi's terms instead of Anthropic's.
 
