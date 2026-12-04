@@ -301,6 +301,7 @@ await check('flatten: DB column shapes', () => {
     id: 'd-2', name: 'Client one', sector: 'Utilities', priority: 'P1', stage: 'Won', next_step: '', value: 1500,
     owner_id: null, client_id: 'c-1', contact_id: null, position: 1, source: '',
     company_id: null, contact_ids: [], close_date: null, lost_reason: '',
+    created_at: null, stage_at: null, closed_at: null, lost_from: '',
   });
   assert.equal(rows.deals.get('d-1').source, 'lyco');
   assert.equal(rows.clients.get('c-1').source, 'assetstack', 'the Lead (0013)');
@@ -362,7 +363,7 @@ await check('assemble: order and state fields', () => {
   assert.deepEqual(back.clients[0].invoices.map(({ lines: _l, ...inv }) => inv), s.clients[0].invoices.map(({ lines: _l, ...inv }) => inv));
   // 0018: no company, contacts, close date or lost reason yet.
   assert.deepEqual(back.deals, s.deals.map((d) => ({
-    companyId: '', contactIds: [], closeDate: '', lostReason: '', ...d, value: Number(String(d.value).replace(/,/g, '')),
+    companyId: '', contactIds: [], closeDate: '', lostReason: '', createdAt: '', stageAt: '', closedAt: '', lostFrom: '', ...d, value: Number(String(d.value).replace(/,/g, '')),
   })));
 });
 
@@ -1487,6 +1488,78 @@ await check('sync: columns a migration adds to existing tables (0018) are left o
   await sync.flush();
   assert.equal(sb.calls.filter((c) => c.method === 'upsert' && c.table === 'deals').at(-1).rows[0].company_id, 'c1');
   sync.dispose();
+});
+
+await check('sync: columns only the database sets (serverColumns, 0023) are read into state and never sent', async () => {
+  assert.deepEqual(TABLES.filter((t) => t.serverColumns).map((t) => [t.name, t.serverColumns]), [['deals', ['created_at', 'stage_at', 'closed_at', 'lost_from']]]);
+  const { sb, sync } = setup({ deals: [{ id: 'd1', name: 'D', value: 0, position: 0, stage: 'Demos', stage_at: '2026-11-01T00:00:00Z', created_at: '2026-10-01T00:00:00Z', closed_at: null, lost_from: '' }] });
+  const rows = await sync.loadAll();
+  const st = assemble(rows, { me: 'u1' }).deals[0];
+  assert.deepEqual([st.createdAt, st.stageAt, st.closedAt, st.lostFrom], ['2026-10-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z', '', '']);
+  // Round trip: state → rows keeps them (so a local edit doesn't drop them), and a write leaves them out.
+  const flat = flatten({ ...assemble(rows, { me: 'u1' }), me: 'u1' }).deals.get('d1');
+  assert.equal(flat.stage_at, '2026-11-01T00:00:00.000Z');
+  sync.queue([up('deals', 'd1', { ...flat, stage: 'Proposal sent' })]);
+  await sync.flush();
+  const sent = sb.calls.find((c) => c.method === 'upsert' && c.table === 'deals').rows[0];
+  assert.ok(!['created_at', 'stage_at', 'closed_at', 'lost_from'].some((c) => c in sent) && sent.stage === 'Proposal sent', JSON.stringify(sent));
+  // Before 0023 the database returns none of them: they read as empty.
+  const { sync: sync2 } = setup({ deals: [{ id: 'd2', name: 'E', value: 0, position: 0 }] });
+  const st2 = assemble(await sync2.loadAll(), { me: 'u1' }).deals[0];
+  assert.deepEqual([st2.createdAt, st2.stageAt, st2.closedAt, st2.lostFrom], ['', '', '', '']);
+  sync.dispose(); sync2.dispose();
+});
+
+await check('sync: probe() tells admins 0023 hasn’t run (deals#server) until its columns are there', async () => {
+  const { sb, sync } = setup({ deals: [{ id: 'd1', name: 'D', value: 0, position: 0 }] });
+  sb.failures.push({ table: 'deals', method: 'select', code: '42703', message: 'column deals.stage_at does not exist', match: (c) => c.columns === 'created_at,stage_at,closed_at,lost_from', sticky: true });
+  const missing = await sync.probe();
+  assert.ok(missing.includes('deals#server') && !missing.includes('deals#columns') && !missing.includes('deals'), missing.join());
+  sb.failures.length = 0;
+  assert.ok(!(await sync.probe()).includes('deals#server'));
+  sync.dispose();
+});
+
+await check('stage times (0023, §43): stampDeals is the trigger — new, rename, move, lose (keeps the stage), stay lost, reopen, win', async () => {
+  const { stampDeals, daysSince, isStuck, closedByMonth } = await import('../src/lib/companies.js');
+  const T0 = '2026-11-01T00:00:00.000Z';
+  const NOW = '2026-12-04T00:00:00.000Z';
+  const base = { id: 'd', name: 'D', stage: 'Contacted', createdAt: '2026-10-01T00:00:00.000Z', stageAt: T0, closedAt: '', lostFrom: '' };
+  const step = (prev, patch) => stampDeals([prev], [{ ...prev, ...patch }], NOW)[0];
+  const fresh = stampDeals([], [{ id: 'n', name: 'N', stage: 'Demos', createdAt: 'x', stageAt: 'x', closedAt: 'x', lostFrom: 'x' }], NOW)[0];
+  assert.deepEqual([fresh.createdAt, fresh.stageAt, fresh.closedAt, fresh.lostFrom], [NOW, NOW, '', '']);
+  const renamed = step(base, { name: 'D2', stageAt: 'x', createdAt: 'x', closedAt: 'x', lostFrom: 'x' });
+  assert.deepEqual([renamed.createdAt, renamed.stageAt, renamed.closedAt, renamed.lostFrom], [base.createdAt, T0, '', '']);
+  const moved = step(base, { stage: 'Demos' });
+  assert.deepEqual([moved.stageAt, moved.closedAt], [NOW, '']);
+  const lost = step(moved, { stage: 'Closed lost' });
+  assert.deepEqual([lost.closedAt, lost.lostFrom], [NOW, 'Demos']);
+  const still = stampDeals([lost], [{ ...lost, next: 'Later' }], '2026-12-05T00:00:00.000Z')[0];
+  assert.deepEqual([still.closedAt, still.lostFrom], [NOW, 'Demos']);
+  const reopened = step(lost, { stage: 'Contacted' });
+  assert.deepEqual([reopened.closedAt, reopened.lostFrom], ['', '']);
+  const won = step(base, { stage: 'Closed won', clientId: 'c1' });
+  assert.deepEqual([won.closedAt, won.lostFrom], [NOW, '']);
+  // Days, stuck, months.
+  const now = Date.parse(NOW);
+  assert.deepEqual([daysSince(T0, now), daysSince('', now)], [33, null]);
+  assert.deepEqual([isStuck(base, now), isStuck({ ...base, stageAt: '2026-11-20T00:00:00Z' }, now), isStuck({ ...base, stage: 'Closed won' }, now)], [true, false, false]);
+  const months = closedByMonth([
+    { stage: 'Closed won', value: 100, createdAt: '2026-11-01T00:00:00Z', closedAt: '2026-11-11T00:00:00Z' },
+    { stage: 'Closed won', value: 50, createdAt: '2026-11-01T00:00:00Z', closedAt: '2026-11-21T00:00:00Z' },
+    { stage: 'Closed lost', value: 70, closedAt: '2026-12-01T00:00:00Z' },
+    { stage: 'Closed won', value: 999, closedAt: '2025-01-01T00:00:00Z' },
+    { stage: 'Closed won', value: 999 },
+    { stage: 'Demos', value: 5, closedAt: '2026-12-01T00:00:00Z' },
+  ], '2026-12-04', 3);
+  assert.deepEqual(months.map((m) => [m.key, m.label, m.won, m.wonValue, m.lost, m.days]),
+    [['2026-10', 'Oct', 0, 0, 0, null], ['2026-11', 'Nov', 2, 150, 0, 15], ['2026-12', 'Dec', 0, 0, 1, null]]);
+});
+
+await check('pipelineReport (§43): a lost deal counts in the funnel up to the stage it was lost from', async () => {
+  const { pipelineReport } = await import('../src/lib/companies.js');
+  const r = pipelineReport([{ id: 'l', stage: 'Closed lost', lostFrom: 'First meetings', value: 1 }, { id: 'm', stage: 'Closed lost', value: 1 }]);
+  assert.deepEqual(r.funnel.map((f) => f.reached), [1, 1, 1, 0, 0]);
 });
 
 await check('sync: a since table found missing during a load (no probe, or it came back unsure) loads as no rows; a probe that finds it there forgets it', async () => {
@@ -4242,7 +4315,12 @@ if (createSeed && migrate) {
   await check('pipeline demo: every deal in a column, none at Won; Westbay made a client; older Won deals move to Demos once', async () => {
     const { DEAL_STAGES } = await import('../src/data/boards.js');
     const s = createSeed();
+    // The five earlier deals (§43) are closed and kept off the board; every other deal is in a column.
+    const past = s.deals.filter((d) => d.id.startsWith('d-past-'));
+    assert.deepEqual(past.map((d) => [d.stage, Boolean(d.companyId && d.closedAt)]), [['Closed won', true], ['Closed won', true], ['Closed lost', true], ['Closed lost', true], ['Closed won', true]]);
+    s.deals = s.deals.filter((d) => !past.includes(d));
     assert.ok(s.deals.every((d) => DEAL_STAGES.includes(d.stage)), JSON.stringify(s.deals.map((d) => d.stage)));
+    assert.ok(s.deals.every((d) => d.createdAt && d.stageAt), 'stage times');
     assert.deepEqual(DEAL_STAGES.map((st) => s.deals.filter((d) => d.stage === st && !d.clientId).length).map((n) => n > 0), [true, true, true, true, true],
       'something in every column');
     // The demo deals' tasks are on Pipeline › Demos (§26), each linked to a real deal.

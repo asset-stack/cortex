@@ -16,7 +16,7 @@ setup steps are in `DEPLOY.md`.
 - Keep demo mode working. Without `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` the app runs on localStorage
   and seed data, and CI builds it that way (no env vars), so the build must never require them.
 - Supabase schema changes go in a new numbered file in `supabase/migrations/` (`0003_….sql`, …). **Never edit a
-  migration that has been applied** (`0001`–`0013` and `0015`–`0017` are live in production; `0014` was skipped:
+  migration that has been applied** (`0001`–`0013` and `0015`–`0022` are live in production; `0014` was skipped:
   0016 drops what it adds, so never run it there): fix forward in the next file (`0018_….sql`). A migration must never mention `module_level` unless it redefines it
   (`scripts/test-sync.mjs` reads the staff defaults from the newest file that does). Every table
   keeps row-level security on with policies that require `is_staff()` (directly or through `is_admin()` /
@@ -80,6 +80,10 @@ setup steps are in `DEPLOY.md`.
   screens list customers only (`isCustomer`). Index pages use `IndexTable`, record pages `src/components/crm/Record.jsx`.
   New columns on existing tables go in `columnsSince` (`CRM_0018` in `schema.js`): writes leave them out until their
   migration has run, and the store's `crmReady()` refuses what needs them.
+- **Stage times (0023, `docs/PHASE2.md` §43)**: a deal's `created_at` / `stage_at` / `closed_at` / `lost_from` are set only
+  by the `deal_stage_times` trigger ⇄ `stampDeals()` (`src/lib/companies.js`, demo mode's `mutate`). They are the deals
+  table's `serverColumns` (`schema.js`): read into state, never written, empty until 0023 has run (`serverSince`: admins
+  see the file). Days in stage, stuck (`STUCK_DAYS`), closed by month and the funnel's lost deals come from them.
 - **The schedule (0022, `docs/PHASE2.md` §36)**: pg_cron → pg_net → the google function's `cron` route every 10 minutes,
   authenticated by a database-made token (rpc `cron_check`), never a JWT or a typed secret. It reads connected inboxes and
   sends the weekday digests (from the admin connected for Gmail); the address is saved by an admin's Cortex

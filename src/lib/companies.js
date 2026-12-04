@@ -202,8 +202,8 @@ export function duplicateGroups(companies) {
 const sum = (list, f) => list.reduce((s, x) => s + (Number(f(x)) || 0), 0);
 /**
  * `deals` → { open, won, lost, openValue, weighted, wonValue, winRate (won / closed, null when none closed), avgWon (null
- * when none won), funnel: [{ stage, count, reached }] (open stages; reached = deals at or past it, won included, lost
- * left out since where they were lost isn't kept), owners / leads: [{ key, open, openValue, weighted, won, wonValue,
+ * when none won), funnel: [{ stage, count, reached }] (open stages; reached = deals at or past it, won included, and lost
+ * ones up to the stage they were lost from (0023; left out when that isn't known)), owners / leads: [{ key, open, openValue, weighted, won, wonValue,
  * lost }] sorted by open value }. A deal's lead is its own (`leadOf`), '' when not set.
  */
 export function pipelineReport(deals = []) {
@@ -212,7 +212,8 @@ export function pipelineReport(deals = []) {
   const won = deals.filter((d) => stageOf(d) === WON);
   const lost = deals.filter((d) => stageOf(d) === LOST);
   const value = (d) => d.value;
-  const at = (d) => (stageOf(d) === WON ? DEAL_STAGES.length : DEAL_STAGES.indexOf(stageOf(d)));
+  // How far a deal got: won is past every stage; a lost one got to the stage it was lost from (0023), if that's known.
+  const at = (d) => (stageOf(d) === WON ? DEAL_STAGES.length : stageOf(d) === LOST ? DEAL_STAGES.indexOf(d.lostFrom || '') : DEAL_STAGES.indexOf(stageOf(d)));
   const group = (keyOf) => {
     const m = new Map();
     deals.forEach((d) => { const k = keyOf(d) || ''; if (!m.has(k)) m.set(k, []); m.get(k).push(d); });
@@ -229,9 +230,72 @@ export function pipelineReport(deals = []) {
     avgWon: won.length ? sum(won, value) / won.length : null,
     funnel: DEAL_STAGES.map((stage, i) => ({
       stage, count: open.filter((d) => stageOf(d) === stage).length, value: sum(open.filter((d) => stageOf(d) === stage), value),
-      reached: deals.filter((d) => stageOf(d) !== LOST && at(d) >= i).length,
+      reached: deals.filter((d) => at(d) >= i).length,
     })),
     owners: group((d) => d.contact),
     leads: group((d) => leadOf(d)),
   };
+}
+
+// ── Stage times (0023, docs/PHASE2.md §43): when a deal was added, entered its stage and closed ──
+
+const CLOSED = [WON, LOST];
+const closedRaw = (d) => CLOSED.includes(d?.stage) || Boolean(d?.clientId);
+/**
+ * Demo mode's deal_stage_times trigger (0023), with the same rules: after a change, each deal in `next` gets createdAt /
+ * stageAt / closedAt / lostFrom from what it was in `prev` (a new deal starts at `now`). Changes `next` in place.
+ */
+export function stampDeals(prev = [], next = [], now = new Date().toISOString()) {
+  const before = new Map((prev || []).map((d) => [d.id, d]));
+  (next || []).forEach((d) => {
+    const old = before.get(d.id);
+    if (!old) {
+      Object.assign(d, { createdAt: now, stageAt: now, closedAt: closedRaw(d) ? now : '', lostFrom: '' });
+      return;
+    }
+    const wasClosed = closedRaw(old);
+    d.createdAt = old.createdAt || '';
+    if (d.stage !== old.stage) {
+      d.stageAt = now;
+      d.lostFrom = d.stage === LOST ? (wasClosed ? old.lostFrom || '' : old.stage || '') : '';
+    } else {
+      d.stageAt = old.stageAt || '';
+      d.lostFrom = old.lostFrom || '';
+    }
+    d.closedAt = !closedRaw(d) ? '' : wasClosed ? old.closedAt || now : now;
+  });
+  return next;
+}
+
+const DAY_MS = 86400000;
+/** Whole days since an ISO time (0 today; null when there's none). */
+export const daysSince = (iso, now = Date.now()) => (iso ? Math.max(0, Math.floor((now - new Date(iso).getTime()) / DAY_MS)) : null);
+// An open deal this long in one stage is stuck (Pipeline's board, the deal's record).
+export const STUCK_DAYS = 30;
+export const isStuck = (deal, now = Date.now()) => isOpen(deal) && (daysSince(deal?.stageAt, now) ?? 0) >= STUCK_DAYS;
+
+/**
+ * Closed deals by the month they closed (0023's closedAt), the last `months` months to this one: [{ key 'YYYY-MM',
+ * label, won, wonValue, lost, days (average days from added to won, null when none) }]. Deals closed before stage
+ * times existed have no closedAt and aren't counted.
+ */
+export function closedByMonth(deals = [], today = new Date().toISOString().slice(0, 10), months = 6) {
+  const [y, m] = today.split('-').map(Number);
+  const out = [];
+  for (let i = months - 1; i >= 0; i--) {
+    const at = new Date(Date.UTC(y, m - 1 - i, 1));
+    const key = at.toISOString().slice(0, 7);
+    out.push({ key, label: MONTHS[at.getUTCMonth()], won: 0, wonValue: 0, lost: 0, cycle: [] });
+  }
+  const by = new Map(out.map((b) => [b.key, b]));
+  deals.forEach((d) => {
+    const b = d.closedAt && by.get(String(d.closedAt).slice(0, 7));
+    if (!b) return;
+    if (dealStage(d) === WON) {
+      b.won++;
+      b.wonValue += Number(d.value) || 0;
+      if (d.createdAt) b.cycle.push((new Date(d.closedAt) - new Date(d.createdAt)) / DAY_MS);
+    } else if (dealStage(d) === LOST) b.lost++;
+  });
+  return out.map(({ cycle, ...b }) => ({ ...b, days: cycle.length ? Math.round(cycle.reduce((s, x) => s + x, 0) / cycle.length) : null }));
 }

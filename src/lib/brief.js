@@ -2,7 +2,7 @@
 // Cortex already knows. No AI, nothing stored. Pure, relative imports (scripts/test-sync.mjs runs it in Node).
 import { canView, isAdmin } from './access.js';
 import { prioritiesFor } from './work.js';
-import { companyIdOf, findCompany, isOpen, lastActivity } from './companies.js';
+import { STUCK_DAYS, companyIdOf, daysSince, findCompany, isOpen, isStuck, lastActivity } from './companies.js';
 
 const QUIET_DAYS = 14;
 const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 864e5);
@@ -12,7 +12,8 @@ const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.pa
  * - tasks of theirs due today, and overdue
  * - suggestions waiting in their AI inbox
  * - invoices awaiting approval (admins)
- * - their open deals (or, for admins, any) with no note, meeting or link for 14 days, closing soon or past their close date
+ * - their open deals (or, for admins, any) with no note, meeting or link for 14 days, closing soon or past their close date,
+ *   or stuck in one stage for STUCK_DAYS+ days (0023)
  */
 export function morningBrief(state, { today, me = state?.me, limit = 6 } = {}) {
   const out = [];
@@ -46,6 +47,17 @@ export function morningBrief(state, { today, me = state?.me, limit = 6 } = {}) {
       out.push({
         id: 'quiet', tone: 'info', href: quiet.length === 1 ? `#/pipeline/${encodeURIComponent(d.id)}` : '#/pipeline',
         text: quiet.length === 1 ? `${d.name} has been quiet for ${days} days` : `${quiet.length} deals quiet for ${QUIET_DAYS}+ days, longest ${d.name} (${days})`,
+      });
+    }
+    // Stuck (0023): in one stage for STUCK_DAYS+ days, not already said above.
+    const said = new Set([...late, ...quiet.map((x) => x.d)]);
+    const stuck = mine.filter((d) => !said.has(d) && isStuck(d)).sort((a, b) => String(a.stageAt).localeCompare(String(b.stageAt)));
+    if (stuck.length) {
+      const d = stuck[0];
+      out.push({
+        id: 'stuck', tone: 'info', href: stuck.length === 1 ? `#/pipeline/${encodeURIComponent(d.id)}` : '#/pipeline',
+        text: stuck.length === 1 ? `${d.name} has been in ${d.stage} for ${daysSince(d.stageAt)} days`
+          : `${stuck.length} deals stuck ${STUCK_DAYS}+ days in a stage, longest ${d.name} (${daysSince(d.stageAt)})`,
       });
     }
   }

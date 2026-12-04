@@ -710,6 +710,7 @@ export function createSeed() {
   inboxDemo(state);
   rulesDemo(state);
   closeDatesDemo(state);
+  stageTimesDemo(state);
   return state;
 }
 
@@ -814,6 +815,41 @@ function closeDatesDemo(data) {
   const plus = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
   const days = { Opportunities: 95, Contacted: 70, 'First meetings': 45, Demos: 28, 'Proposal sent': 12 };
   (data.deals || []).forEach((d, i) => { if (!d.clientId && !d.closeDate && days[d.stage]) d.closeDate = plus(days[d.stage] + (i % 3) * 9 - (i === 1 ? 120 : 0)); });
+}
+
+// Stage times (0023, §43) in the demo: when each deal was added, entered its stage and closed (a few days to a couple of
+// months back, one open deal stuck), and five deals closed over the last months, so Reports has months to show. Runs once.
+function stageTimesDemo(data) {
+  (data.deals || []).forEach((d) => { d.createdAt ??= ''; d.stageAt ??= ''; d.closedAt ??= ''; d.lostFrom ??= ''; });
+  if (data.stageTimesSeeded) return;
+  data.stageTimesSeeded = true;
+  const ago = (n) => new Date(Date.now() - n * 86400000).toISOString();
+  const inStage = { Opportunities: 9, Contacted: 41, 'First meetings': 12, Demos: 6, 'Proposal sent': 18 };
+  (data.deals || []).forEach((d, i) => {
+    if (d.createdAt) return;
+    const stay = inStage[d.stage] ?? 20;
+    d.createdAt = ago(stay + 20 + i * 7);
+    d.stageAt = ago(stay);
+    if (d.clientId || d.stage === 'Closed won' || d.stage === 'Closed lost') d.closedAt = ago(stay);
+  });
+  // Earlier deals with today's companies: wins with customers, losses with prospects. A company the demo doesn't have
+  // (an older save) skips its deal, so the linker never makes one up.
+  const past = [
+    ['Coastal Rail pilot', 'Coastal Rail', 85000, 'Closed won', 'hello', 'lyco', 128, 34, ''],
+    ['Northside Diocese phase 1', 'Northside Diocese', 140000, 'Closed won', 'josh', 'assetstack', 150, 63, ''],
+    ['Bayview Water tender', 'Bayview Water', 40000, 'Closed lost', 'hello', '', 90, 75, 'Demos'],
+    ['Eastgate library pilot', 'Eastgate University Facilities', 60000, 'Closed lost', 'david', '', 70, 101, 'First meetings'],
+    ['Harbour Construction trial', 'Harbour Construction', 95000, 'Closed won', 'david', 'lyco', 210, 128, ''],
+  ];
+  past.forEach(([name, org, value, stage, contact, source, made, closed, lostFrom]) => {
+    const company = (data.clients || []).find((c) => c.name === org);
+    if (!company || (data.deals || []).some((d) => d.name === name)) return;
+    data.deals.push({
+      id: `d-past-${name.toLowerCase().replace(/\W+/g, '-')}`, name, sector: company.sector || '', value, priority: 'P2', stage, contact, next: '',
+      contactId: '', source, companyId: company.id, contactIds: [], closeDate: ago(closed).slice(0, 10),
+      lostReason: stage === 'Closed lost' ? 'Budget moved to next year' : '', createdAt: ago(made), stageAt: ago(closed), closedAt: ago(closed), lostFrom,
+    });
+  });
 }
 
 const COLLECTIONS = ['moduleAccess', 'todos', 'routines', 'payments', 'bankStatements', 'expenses', 'subscriptions', 'timeEntries', 'tools',
@@ -956,5 +992,6 @@ export function migrate(data) {
   inboxDemo(data);
   rulesDemo(data);
   closeDatesDemo(data);
+  stageTimesDemo(data);
   return data;
 }

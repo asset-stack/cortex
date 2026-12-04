@@ -50,6 +50,7 @@ const migration19 = await readFile(new URL('supabase/migrations/0019_crm_backfil
 const migration20 = await readFile(new URL('supabase/migrations/0020_inbox.sql', root), 'utf8');
 const migration21 = await readFile(new URL('supabase/migrations/0021_rules.sql', root), 'utf8');
 const migration22 = await readFile(new URL('supabase/migrations/0022_schedule.sql', root), 'utf8');
+const migration23 = await readFile(new URL('supabase/migrations/0023_deal_stage_times.sql', root), 'utf8');
 const setupAdmins = await readFile(new URL('supabase/setup-admins.sql', root), 'utf8');
 
 // The parts of a Supabase project the migration relies on. auth.uid() / auth.jwt() read the same
@@ -149,6 +150,9 @@ async function postgrestUpsert(table, body, { onConflict = 'id', ignoreDuplicate
     where attrelid = $1::regclass and attnum > 0 and not attisdropped`, [`public.${table}`])).map((r) => [r.attname, r.type]));
   // The app's rows carry 0018's columns; the phases before it check the app of their day, which didn't send them.
   if (!after0018) body = body.map((r) => Object.fromEntries(Object.entries(r).filter(([c]) => types[c] || !COLUMNS_0018.has(c))));
+  // Columns only the database sets (serverColumns, 0023) are never sent, as the sync engine does.
+  const server = TABLES.find((t) => t.name === table)?.serverColumns || [];
+  if (server.length) body = body.map((r) => Object.fromEntries(Object.entries(r).filter(([c]) => !server.includes(c))));
   const cols = Object.keys(body[0]);
   const missing = cols.filter((c) => !types[c]);
   if (missing.length) return `${table} has no column ${missing.join(', ')}`;
@@ -5329,7 +5333,7 @@ async function syncWriteCheck({ david, alice, boss, hello, early, newcomer, boar
   });
   // Columns the database sets itself whatever a signed-in request sends (protect_outreach_note: a note's date is when
   // it was saved): compared without them here, and checked to be the server's below.
-  const SERVER_SET = { outreach_notes: ['created_at'], crm_entries: ['created_at'] };
+  const SERVER_SET = { outreach_notes: ['created_at'], crm_entries: ['created_at'], deals: ['created_at', 'stage_at', 'closed_at', 'lost_from'] };
   const withoutServerSet = (table, r) => {
     const x = { ...r };
     (SERVER_SET[table] || []).forEach((c) => { delete x[c]; });
@@ -6884,6 +6888,74 @@ async function phase22(ctx) {
   return ctx;
 }
 
+async function phase23(ctx) {
+  const { alice, hello } = ctx;
+  // 137. 0023 runs on top, whole, again and statement by statement, with its done row. Existing deals get their last
+  // change as created / stage / closed time. From then on only the trigger sets them, whoever writes: a new deal starts
+  // now; a stage change restarts stage_at, Closed lost keeps the stage it was lost from, closing stamps closed_at and
+  // reopening clears it; any other change, or a write that tries to set them, leaves them as they were.
+  await as(null);
+  const old = randomUUID();
+  await db.query("insert into deals (id, name, stage, updated_at) values ($1, 'Example Old Deal', 'Closed lost', '2026-01-02T03:04:05Z')", [old]);
+  await db.exec('alter table public.deals disable trigger touch');
+  await db.query("update deals set updated_at = '2026-01-02T03:04:05Z' where id = $1", [old]);
+  await db.exec('alter table public.deals enable trigger touch');
+  const run = async () => db.exec(migration23).then((r) => ({ error: null, done: r.at(-1)?.rows?.[0]?.done ?? null }),
+    async (e) => { await db.exec('rollback').catch(() => {}); return { error: e.message, done: null }; });
+  const first = await run();
+  const second = await run();
+  const splitErrors = await runSplit(db, migration23, { continueOnError: true });
+  if (first.error) { check('137. 0023 runs', false, first); return null; }
+  const iso = (v) => (v ? new Date(v).toISOString() : null);
+  const get = async (id) => one('select created_at, stage_at, closed_at, lost_from, stage from deals where id = $1', [id])
+    .then((x) => ({ created: iso(x.created_at), stage: iso(x.stage_at), closed: iso(x.closed_at), from: x.lost_from }));
+  const res = {};
+  res.old = await get(old);
+  res.oldUpdated = iso((await one('select updated_at from deals where id = $1', [old])).updated_at);
+  // Back-date a deal (trigger off, as the owner) to see what each write does to it.
+  const back = async (id, stage) => {
+    await db.exec('alter table public.deals disable trigger deal_stage_times');
+    await db.query("update deals set stage = $2, created_at = '2026-02-01T00:00:00Z', stage_at = '2026-02-02T00:00:00Z', closed_at = null, lost_from = '' where id = $1", [id, stage]);
+    await db.exec('alter table public.deals enable trigger deal_stage_times');
+  };
+  const T = '2026-02-02T00:00:00.000Z';
+  const C = '2026-02-01T00:00:00.000Z';
+  await as(alice);
+  const id = (await one("insert into deals (name, stage, created_at, stage_at, closed_at, lost_from) values ('Example Timed', 'Contacted', '2020-01-01', '2020-01-01', '2020-01-01', 'Demos') returning id")).id;
+  const fresh = await get(id);
+  res.insert = [fresh.created !== '2020-01-01T00:00:00.000Z' && fresh.created === fresh.stage, fresh.closed, fresh.from];
+  await as(null); await back(id, 'Contacted'); await as(alice);
+  await db.query("update deals set name = 'Example Timed 2', stage_at = '2020-01-01', created_at = '2020-01-01', closed_at = now(), lost_from = 'x' where id = $1", [id]);
+  res.rename = await get(id);
+  await db.query("update deals set stage = 'Demos' where id = $1", [id]);
+  const moved = await get(id);
+  res.move = [moved.created, moved.stage !== T, moved.closed, moved.from];
+  await as(null); await back(id, 'Demos'); await as(alice);
+  await db.query("update deals set stage = 'Closed lost' where id = $1", [id]);
+  const lost = await get(id);
+  res.lost = [lost.stage !== T, Boolean(lost.closed), lost.from];
+  await db.query("update deals set next_step = 'Try again in spring' where id = $1", [id]);
+  const kept = await get(id);
+  res.keptClosed = kept.closed === lost.closed && kept.from === 'Demos';
+  await db.query("update deals set stage = 'Contacted' where id = $1", [id]);
+  const reopened = await get(id);
+  res.reopen = [reopened.closed, reopened.from];
+  // Staff who only view the pipeline still can't write a deal (0001's policies, unchanged).
+  await as(hello);
+  res.viewOnly = (await db.query("update deals set stage = 'Demos' where id = $1", [id])).affectedRows || 0;
+  await as(null);
+  await db.query('delete from deals where id = any($1)', [[old, id]]);
+  check('137. 0023: deals keep when they were added, entered their stage and closed, and what stage they were lost from; only its trigger sets them',
+    first.error === null && second.error === null && !splitErrors.length && first.done === 'Cortex 0023 applied'
+      && stable(res) === stable({
+        old: { created: '2026-01-02T03:04:05.000Z', stage: '2026-01-02T03:04:05.000Z', closed: '2026-01-02T03:04:05.000Z', from: '' },
+        oldUpdated: '2026-01-02T03:04:05.000Z',
+        insert: [true, null, ''], rename: { created: C, stage: T, closed: null, from: '' }, move: [C, true, null, ''],
+        lost: [true, true, 'Demos'], keptClosed: true, reopen: [null, ''], viewOnly: 0,
+      }), { res, splitErrors, second });
+  return ctx;
+}
+
 // An unexpected exception (e.g. a policy now raising where a check expected 0 rows) is a failure too.
 try {
   const ctx = await main();
@@ -6908,7 +6980,8 @@ try {
   const ctx20 = ctx19 && await phase20(ctx19);
   const ctx21 = ctx20 && await phase21(ctx20);
   const ctx22 = ctx21 && await phase22(ctx21);
-  if (ctx22) await syncWriteCheck(ctx22);
+  const ctx23 = ctx22 && await phase23(ctx22);
+  if (ctx23) await syncWriteCheck(ctx23);
   if (ctx6) await editorRunCheck();
 } catch (e) {
   check('the run finished without an unexpected error', false, e.message);

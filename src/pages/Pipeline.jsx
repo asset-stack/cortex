@@ -2,7 +2,7 @@
 // and weighted amount) through Closed won and Closed lost, or a table; a deal's record at #/pipeline/<id>, with its
 // company and contacts. Closed won makes the deal's company a customer (Pipeline and Clients edit, as Make client did).
 import { useCallback, useMemo, useState } from 'react';
-import { BarChart3, Building2, PieChart, CalendarDays, Columns3, List, StickyNote, Trash2, Trophy, XCircle } from 'lucide-react';
+import { BarChart3, Building2, Hourglass, PieChart, CalendarDays, Columns3, List, StickyNote, Trash2, Trophy, XCircle } from 'lucide-react';
 import { useStore, useUsers } from '@/data/store';
 import { ALL_STAGES, DEAL_PRIORITIES, DEAL_STAGES, LEADS, LOST, STAGE_PROBABILITY, WON, dealStage, leadOf } from '@/data/boards';
 import { useAccess } from '@/lib/access';
@@ -19,6 +19,7 @@ import {
 import { Links, NextSteps, Timeline } from '@/components/crm/Profile';
 import {
   LIFECYCLES, allContacts, canEditCompany, companyIdOf, dealOrg, findCompany, findContact, forecast, isOpen, lifecycleOf, pipelineReport, weighted,
+  STUCK_DAYS, closedByMonth, daysSince, isStuck,
 } from '@/lib/companies';
 import { cn } from '@/lib/cn';
 
@@ -159,6 +160,9 @@ function PipelineIndex() {
       </InlineSelect>
     ) },
     { id: 'amount', label: 'Amount', get: (d) => Number(d.value) || 0, render: (d) => <span className="font-bold tnum">{compactMoney(d.value)}</span> },
+    { id: 'instage', label: 'Days in stage', get: (d) => (isOpen(d) ? daysSince(d.stageAt) ?? -1 : -1), text: (d) => (isOpen(d) ? String(daysSince(d.stageAt) ?? '') : ''), render: (d) => <InStage deal={d} /> },
+    { id: 'created', label: 'Create date', hidden: true, get: (d) => d.createdAt || '', render: (d) => (d.createdAt ? <span className="whitespace-nowrap">{shortDate(d.createdAt.slice(0, 10))}</span> : <span className="dimmer">—</span>) },
+    { id: 'closed', label: 'Closed on', hidden: true, get: (d) => (isOpen(d) ? '' : d.closedAt || ''), render: (d) => (!isOpen(d) && d.closedAt ? <span className="whitespace-nowrap">{shortDate(d.closedAt.slice(0, 10))}</span> : <span className="dimmer">—</span>) },
     { id: 'close', label: 'Close date', get: (d) => d.closeDate, render: (d) => (d.closeDate ? <span className="whitespace-nowrap">{shortDate(d.closeDate)}</span> : <span className="dimmer">—</span>) },
     { id: 'owner', label: 'Deal owner', get: (d) => users[d.contact]?.name || '', render: (d) => <InlineSelect label="Deal owner" value={d.contact || ''} options={dealOwners} readOnly={!editable} onSave={(v) => actions.updateDeal(d.id, { contact: v })}><OwnerCell userId={d.contact} /></InlineSelect> },
     {
@@ -249,6 +253,12 @@ function Reports({ deals }) {
   const users = useUsers();
   const r = pipelineReport(deals);
   const top = Math.max(1, ...r.funnel.map((f) => f.reached));
+  // 0023's stage times: closed by month and stuck deals (none before it has run).
+  const months = closedByMonth(deals, localYmd());
+  const topWon = Math.max(1, ...months.map((m) => m.wonValue));
+  const stuck = deals.filter((d) => isStuck(d)).sort((a, b) => (a.stageAt || '').localeCompare(b.stageAt || ''));
+  const cycles = deals.filter((d) => dealStage(d) === WON && d.createdAt && d.closedAt).map((d) => (new Date(d.closedAt) - new Date(d.createdAt)) / 86400000);
+  const cycle = cycles.length ? Math.round(cycles.reduce((x, y) => x + y, 0) / cycles.length) : null;
   const table = (title, rows, nameOf) => (
     <section className="glass rounded-[18px] p-5">
       <h2 className="text-[15px] font-bold">{title}</h2>
@@ -282,7 +292,7 @@ function Reports({ deals }) {
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[
           ['Win rate', pct(r.winRate), `${r.won} won · ${r.lost} lost`],
-          ['Average won deal', r.avgWon == null ? '—' : compactMoney(r.avgWon), `${compactMoney(r.wonValue)} won in all`],
+          ['Average won deal', r.avgWon == null ? '—' : compactMoney(r.avgWon), cycle != null ? `${cycle} days to win on average` : `${compactMoney(r.wonValue)} won in all`],
           ['Open pipeline', compactMoney(r.openValue), `${r.open} open deals`],
           ['Weighted', compactMoney(r.weighted), r.openValue ? `${pct(r.weighted / r.openValue)} of open` : '—'],
         ].map(([label, value, sub]) => (
@@ -294,7 +304,7 @@ function Reports({ deals }) {
         ))}
       </div>
       <section className="glass rounded-[18px] p-5">
-        <h2 className="text-[15px] font-bold" title="Deals that reached each stage, won included; lost deals left out">Funnel</h2>
+        <h2 className="text-[15px] font-bold" title="Deals that reached each stage: won deals, and lost ones up to the stage they were lost from">Funnel</h2>
         <ol className="mt-4 space-y-2.5">
           {r.funnel.map((f, i) => (
             <li key={f.stage} className="grid grid-cols-[110px_1fr] items-center gap-3 text-[13px] sm:grid-cols-[150px_1fr_150px]">
@@ -311,6 +321,38 @@ function Reports({ deals }) {
         </ol>
       </section>
       <div className="grid gap-4 xl:grid-cols-2">
+        {months.some((m) => m.won || m.lost) && (
+          <section className="glass rounded-[18px] p-5 xl:col-span-2">
+            <h2 className="text-[15px] font-bold">Closed by month</h2>
+            <div className="-mx-2 mt-4 overflow-x-auto scroll-thin px-2">
+              <div className="flex h-[180px] min-w-[520px] items-end gap-3" role="list" aria-label="Deals closed by month">
+                {months.map((m) => (
+                  <div key={m.key} role="listitem" className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1.5"
+                    aria-label={`${m.label}: ${m.won} won (${compactMoney(m.wonValue)}), ${m.lost} lost${m.days != null ? `, ${m.days} days to win` : ''}`}>
+                    <span className="text-[12px] font-bold tnum">{m.wonValue ? compactMoney(m.wonValue) : ''}</span>
+                    <span className="w-full max-w-[64px] rounded-t-lg bg-emerald-400/80" style={{ height: `${(m.wonValue / topWon) * 100}%`, minHeight: m.won ? 6 : 0 }} />
+                    <span className="text-[12px] font-semibold">{m.label}</span>
+                    <span className="text-[11px] dimmer tnum">{m.won} won · {m.lost} lost</span>
+                    <span className="text-[11px] dimmer tnum">{m.days != null ? `${m.days}d to win` : ' '}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+        )}
+        {stuck.length > 0 && (
+          <section className="glass rounded-[18px] p-5 xl:col-span-2">
+            <h2 className="text-[15px] font-bold">Stuck <span className="ml-1 dimmer tnum">{stuck.length}</span></h2>
+            <ul className="mt-3 divide-y divide-white/10">
+              {stuck.map((d) => (
+                <li key={d.id}><a href={href(d.id)} className="flex items-center justify-between gap-3 py-2.5 text-[13.5px] hover:underline">
+                  <span className="min-w-0 truncate font-semibold">{d.name}</span>
+                  <span className="flex shrink-0 items-center gap-3"><span className="font-bold tnum">{compactMoney(d.value)}</span><InStage deal={d} long /></span>
+                </a></li>
+              ))}
+            </ul>
+          </section>
+        )}
         {table('By owner', r.owners, (k) => (k && users[k] ? <OwnerCell userId={k} /> : <span className="dimmer">No owner</span>))}
         {table('By lead', r.leads, (k) => (k ? <span className="inline-flex items-center gap-2"><LeadIcon lead={k} />{LEADS[k].label}</span> : <span className="dimmer">Not set</span>))}
       </div>
@@ -368,6 +410,20 @@ function Forecast({ deals }) {
   );
 }
 
+/** How long an open deal has been in its stage (0023): "12d", amber once it's stuck. Nothing without stage times. */
+function InStage({ deal, long = false }) {
+  const days = isOpen(deal) ? daysSince(deal.stageAt) : null;
+  if (days == null) return null;
+  const stuck = isStuck(deal);
+  const text = long ? `${days} day${days === 1 ? '' : 's'} in ${dealStage(deal)}` : `${days}d`;
+  return (
+    <span title={`${days} day${days === 1 ? '' : 's'} in ${dealStage(deal)}${stuck ? ` (stuck: ${STUCK_DAYS}+ days)` : ''}`}
+      className={cn('inline-flex items-center gap-1 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[11px] font-semibold tnum', stuck ? 'bg-amber-400/20 text-amber-200' : 'dimmer')}>
+      {stuck && <Hourglass className="h-3 w-3" aria-hidden="true" />}{text}
+    </span>
+  );
+}
+
 function DealCard({ d, draggable }) {
   const { state } = useStore();
   const company = findCompany(state, companyIdOf(d));
@@ -384,7 +440,10 @@ function DealCard({ d, draggable }) {
       <div className="mt-1.5 text-[12.5px]"><span className="dimmer">Amount: </span><span className="font-extrabold tnum">{compactMoney(d.value)}</span></div>
       {d.closeDate && <div className="text-[12px]"><span className="dimmer">Close date: </span>{shortDate(d.closeDate)}</div>}
       <div className="mt-2 flex items-center justify-between gap-2">
-        {d.contact ? <Avatar userId={d.contact} size={22} /> : <span />}
+        <span className="flex items-center gap-1.5">
+          {d.contact && <Avatar userId={d.contact} size={22} />}
+          <InStage deal={d} />
+        </span>
         {people.length > 0 && <span className="truncate text-[11.5px] dimmer">{people.map((p) => p.name || p.email).join(', ')}</span>}
       </div>
     </a>
@@ -414,7 +473,7 @@ function DealRecord({ id }) {
     <>
       <RecordCard badge={<Monogram name={deal.name} size={52} square color="#f59e0b" />} title={deal.name}
         subtitle={<span className="flex flex-wrap items-center gap-x-2"><span className="font-extrabold text-white tnum">{compactMoney(deal.value)}</span>
-          <span>{stage}</span>{deal.closeDate && <span>· Close date {shortDate(deal.closeDate)}</span>}</span>}
+          <span>{stage}</span>{deal.closeDate && <span>· Close date {shortDate(deal.closeDate)}</span>}<InStage deal={deal} long /></span>}
         actions={(
           <>
             <QuickAction icon={StickyNote} label="Note" onClick={() => document.getElementById('deal-activity')?.scrollIntoView({ behavior: 'smooth' })} />
@@ -437,6 +496,9 @@ function DealRecord({ id }) {
         <Property label="Next step" value={deal.next} onSave={save('next')} readOnly={!editable} />
         {deal.sector && <Property label="Industry" value={deal.sector} onSave={save('sector')} readOnly={!editable} />}
         {stage === LOST && <Property label="Closed lost reason" value={deal.lostReason} onSave={save('lostReason')} readOnly={!editable} />}
+        {stage === LOST && deal.lostFrom && <Property label="Lost from" value={deal.lostFrom} readOnly />}
+        {deal.createdAt && <Property label="Create date" value={shortDate(deal.createdAt.slice(0, 10))} readOnly />}
+        {deal.closedAt && !isOpen(deal) && <Property label={stage === LOST ? 'Closed lost on' : 'Closed won on'} value={shortDate(deal.closedAt.slice(0, 10))} readOnly />}
         {editable && !won && (
           <button type="button" onClick={() => setConfirm(true)} className="mt-2 inline-flex h-9 items-center gap-1.5 rounded-full px-3 font-semibold text-rose-200 hover:bg-white/10">Delete deal</button>
         )}

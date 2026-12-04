@@ -22,7 +22,7 @@ import { canAddEntry, canChangeEntry, carryDealEntriesLocal, cleanEntry, dropDea
 import { cleanListText, listOf, placeLine } from '@/lib/myList';
 import {
   LEAD_STATUSES, LIFECYCLES, PROSPECT, allContacts as allContactsOf, canAddCompany, canEditCompany, cleanDomain, findCompany, isProspect,
-  linkDealsToCompanies,
+  linkDealsToCompanies, stampDeals,
 } from '@/lib/companies';
 import { alreadyThere, cleanRule, rulesFor, taskFor } from '@/lib/rules';
 import { categoryOf } from '@/lib/timesheet';
@@ -1794,6 +1794,8 @@ function DemoProvider({ children }) {
   const mutate = useCallback((fn) => {
     const d = structuredClone(stateRef.current);
     const out = fn(d);
+    // Live mode: the database's deal_stage_times trigger (0023). Here: the same rules (stampDeals).
+    if (out !== false) stampDeals(stateRef.current.deals, d.deals);
     if (out !== false) commit(d);
     return out;
   }, [commit]);

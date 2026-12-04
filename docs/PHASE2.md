@@ -1663,3 +1663,21 @@ Settings → Import → Deals reads a deal's **Company** (HubSpot's "Associated 
 the importer may add one (not for a row that's already a deal here). Before 0018 has run, both are left out. The Name
 is required, so when another field took the only header it matches (a file whose one "Company" column is the deal's
 name), `autoMap` gives it back to the name.
+
+## 43. 0023: deal stage times
+
+- **Why** (owner, 2026-12-04, "continue with everything"): Reports by month, days in stage and where lost deals dropped
+  out need the time a deal changed stage, which nothing kept (§41).
+- **The columns** (`deals`): `created_at` (added), `stage_at` (entered its stage), `closed_at` (reached Closed won / Closed
+  lost or was made a client; cleared on reopening), `lost_from` (the stage it was lost from). Only the `deal_stage_times`
+  trigger sets them, on every insert and update, whoever writes (the app, Make client, SQL loads); a write can't set them.
+  Existing deals take their last change (`updated_at`, which the backfill leaves alone) for all three.
+- **In the app**: the deals table's `serverColumns` in `schema.js`, read into state like any column and never sent, so the
+  release reads them before 0023 has run (they're empty, and what needs them hides); `serverSince` makes `probe()` put
+  `deals#server` in missing, and admins see the file to run. The echo of a write leaves them out (`sigOf`), so a trigger
+  changing them doesn't look like someone else's edit. Demo mode runs the same rules in `mutate` (`stampDeals()`).
+- **What shows**: days in stage on board cards, the table (Days in stage; Create date and Closed on to add), the record and
+  the preview; **stuck** (`STUCK_DAYS`, 30 days in one open stage) in amber, in Reports' Stuck list and in the morning
+  brief; Reports' **Closed by month** (won amount, won and lost, average days from added to won) and the average days to
+  win; the funnel counts a lost deal up to the stage it was lost from.
+

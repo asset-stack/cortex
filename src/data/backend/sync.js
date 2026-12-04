@@ -1,7 +1,7 @@
 // Live-mode sync engine (docs/BACKEND.md §3). The store queues row ops from diff(); this writes them to
 // Supabase in FK-safe order, retries with backoff, and streams other people's changes back over realtime.
 // Takes the client as an argument (no client.js import) so scripts/test-sync.mjs can drive it with a fake.
-import { TABLES, columnsKey, normalizeRow, stable, withoutColumns } from './schema.js';
+import { TABLES, columnsKey, normalizeRow, serverKey, stable, withoutColumns } from './schema.js';
 
 const DEBOUNCE_MS = 400;
 const BACKOFF_MS = [2000, 5000, 10000, 30000];
@@ -36,7 +36,9 @@ const columnMissing = (err) => /^(42703|PGRST204)$/.test(err?.code || '') || /co
 const coalesce = (older, newer) => (older?.op === 'delete' && newer.op === 'upsert' ? older : newer);
 const listOf = (m, k) => { if (!m.has(k)) m.set(k, []); return m.get(k); };
 // What the realtime echo of a write carries, in comparable form: the canonical row, or 'delete'.
-const sigOf = (table, row) => (row ? stable(normalizeRow(table, row)) : 'delete');
+// Columns only the database sets (serverColumns) are left out: a trigger changes them, so the echo of our write wouldn't match.
+const SERVER = Object.fromEntries(TABLES.filter((t) => t.serverColumns).map((t) => [t.name, t.serverColumns]));
+const sigOf = (table, row) => (row ? stable(SERVER[table] ? withoutColumns(normalizeRow(table, row), SERVER[table]) : normalizeRow(table, row)) : 'delete');
 
 export function createSync({ supabase, onStatus = () => {}, onRealtime = () => {}, onRejected = () => {} }) {
   const queued = new Map(); // opId → op, waiting for the next flush
@@ -221,6 +223,8 @@ export function createSync({ supabase, onStatus = () => {}, onRealtime = () => {
       }
       return {};
     }
+    // Columns only the database sets (serverColumns) are never sent.
+    if (table.serverColumns) rows = rows.map((r) => withoutColumns(r, table.serverColumns));
     // Columns a migration hasn't added yet stay out (columnsSince).
     if (table.columnsSince && missing.has(columnsKey(table.name))) {
       const cols = table.columnsSince.columns[table.name];
@@ -287,6 +291,12 @@ export function createSync({ supabase, onStatus = () => {}, onRealtime = () => {
       let error = null;
       try { ({ error } = (await supabase.from(table.name).select(table.columnsSince.columns[table.name].join(',')).range(0, 0)) || {}); } catch { /* loadAll says */ }
       if (columnMissing(error)) missing.add(columnsKey(table.name)); else missing.delete(columnsKey(table.name));
+    }));
+    // Columns only the database sets (serverColumns): nothing is written to them, so this only tells admins what to run.
+    await Promise.all(TABLES.filter((t) => t.serverSince).map(async (table) => {
+      let error = null;
+      try { ({ error } = (await supabase.from(table.name).select(table.serverColumns.join(',')).range(0, 0)) || {}); } catch { /* loadAll says */ }
+      if (columnMissing(error)) missing.add(serverKey(table.name)); else missing.delete(serverKey(table.name));
     }));
     return [...missing];
   }

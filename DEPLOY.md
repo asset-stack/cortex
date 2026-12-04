@@ -115,6 +115,11 @@ make sure `gmail.readonly` is listed (it already is if outreach mailboxes are co
 address). Check with `select function_url <> '' from private.cron_settings;` (true) and, after 10 minutes,
 `select ticked_at from private.cron_settings;`.
 
+**Stage times** (`docs/PHASE2.md` §43: days in stage, stuck deals, closed by month, where lost deals dropped out): run
+`0023_deal_stage_times.sql` (any time; the release works without it, and admins see a notice naming it until it has run).
+Check with `select count(*) from information_schema.columns where table_name = 'deals' and column_name = 'stage_at';`,
+which gives 1. Existing deals take their last change as their start, so their days in stage count from that.
+
 Once 0018 has run, the SuperAdmin's Cortex links every existing deal to its company and outreach contact by
 itself. `0019_crm_backfill.sql` is optional: it does the same in SQL and adds the trigger that gives Closed won on a
 prospect its contract to-do (`docs/PHASE2.md` §31). Check it with

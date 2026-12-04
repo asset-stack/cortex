@@ -1,6 +1,6 @@
 import { DatabaseZap } from 'lucide-react';
 import { useStore } from '@/data/store';
-import { TABLES, columnsKey } from '@/data/backend/schema';
+import { TABLES, columnsKey, serverKey } from '@/data/backend/schema';
 
 /** Admins, live mode: the migrations the database is still missing (schema.js `since`). Until one runs, what it adds is
  *  off (no rows, no saving) and the rest of Cortex works as before. Nothing when every table is there. */
@@ -9,6 +9,7 @@ export default function DatabaseNotice() {
   const files = [...new Set([
     ...TABLES.filter((t) => t.since && missing.includes(t.name)).map((t) => t.since),
     ...TABLES.filter((t) => t.columnsSince && missing.includes(columnsKey(t.name))).map((t) => t.columnsSince.file), // new columns (0018)
+    ...TABLES.filter((t) => t.serverSince && missing.includes(serverKey(t.name))).map((t) => t.serverSince), // columns the database sets (0023)
   ])];
   if (!files.length) return null;
   return (

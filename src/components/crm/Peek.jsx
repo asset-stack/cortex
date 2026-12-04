@@ -7,7 +7,7 @@ import { dealStage } from '@/data/boards';
 import { Drawer } from '@/components/ui';
 import { LeadStatusPill, LifecyclePill, Monogram, OwnerCell } from '@/components/crm/Record';
 import {
-  allContacts, companyIdOf, dealsOfCompany, dealsOfContact, findCompany, isOpen, weighted,
+  allContacts, companyIdOf, daysSince, dealsOfCompany, dealsOfContact, findCompany, isOpen, isStuck, weighted,
 } from '@/lib/companies';
 import { timelineOf } from '@/lib/crm';
 import { clientTasks, dealTasks } from '@/lib/work';
@@ -137,6 +137,7 @@ function DealPeek({ state, id }) {
         <Row label="Amount"><span className="font-bold tnum">{compactMoney(d.value)}</span></Row>
         <Row label="Weighted"><span className="tnum">{compactMoney(weighted(d))}</span></Row>
         <Row label="Close date">{d.closeDate && shortDate(d.closeDate)}</Row>
+        {isOpen(d) && daysSince(d.stageAt) != null && <Row label="In stage">{`${daysSince(d.stageAt)} days`}{isStuck(d) && <span className="ml-1.5 text-amber-200">· stuck</span>}</Row>}
         <Row label="Owner"><OwnerCell userId={d.contact} /></Row>
         <Row label="Next step">{d.next}</Row>
         <Row label="Company">{company && <a href={recordHref('company', company.id)} className="font-semibold hover:underline">{company.name}</a>}</Row>

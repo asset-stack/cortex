@@ -72,6 +72,9 @@ const COLUMNS = {
     position: 'int', source: t, // the Lead (0013), as on clients
     // The deal's company (any lifecycle), its contacts, close date and why it was lost (0018).
     company_id: 'fk', contact_ids: 'uuids', close_date: 'date', lost_reason: t,
+    // When it was added, entered its stage and closed, and the stage it was lost from (0023): only the database's
+    // deal_stage_times trigger sets them (serverColumns: read, never written). Empty before 0023.
+    created_at: 'ts', stage_at: 'ts', closed_at: 'ts', lost_from: t,
   },
   client_notes: { id: 'id', client_id: 'id', user_id: 'fk', text: t, created_at: 'ts' },
   client_tasks: { id: 'id', client_id: 'id', position: 'int', text: t, done: 'bool' },
@@ -169,6 +172,8 @@ export const CRM_0018 = {
   },
 };
 export const columnsKey = (table) => `${table}#columns`;
+/** A table's serverColumns not there yet (their migration, `serverSince`, hasn't run): `<table>#server` in missing. */
+export const serverKey = (table) => `${table}#server`;
 /** A row without the columns its table doesn't have yet. */
 export const withoutColumns = (row, columns) => Object.fromEntries(Object.entries(row).filter(([c]) => !columns.includes(c)));
 
@@ -178,6 +183,9 @@ export const withoutColumns = (row, columns) => Object.fromEntries(Object.entrie
 // parent: the table this one nests under in state, used by diff() to tell deletes from rows state never had.
 // inState: rows of a top-level table that state can show; others (a board that no longer exists) are never deleted.
 // setNull: links (column → table) the database clears when the row they point at is deleted (on delete set null).
+// serverColumns: columns only the database sets (a trigger): read into state like any other and never sent, so a release
+//   can read them before their migration has run (they're just empty) and a write can't change them. serverSince: the
+//   migration that adds them; until it has run, probe() puts `<table>#server` in missing (admins see the file to run).
 // since: the migration that adds the table. Until it has run, the app goes on without it (the sync engine's probe():
 //   no rows, no realtime, no writes; admins see which file to run) instead of failing to load. Core tables have none.
 export const TABLES = [
@@ -191,7 +199,10 @@ export const TABLES = [
   { name: 'subtasks', key: byId, parent: ['items', 'item_id'] },
   { name: 'clients', key: byId, columnsSince: CRM_0018 },
   { name: 'contacts', key: byId, setNull: { owner_id: 'profiles' } }, // before deals (deals.contact_id)
-  { name: 'deals', key: byId, setNull: { client_id: 'clients', contact_id: 'contacts', company_id: 'clients' }, columnsSince: CRM_0018 },
+  {
+    name: 'deals', key: byId, setNull: { client_id: 'clients', contact_id: 'contacts', company_id: 'clients' }, columnsSince: CRM_0018,
+    serverColumns: ['created_at', 'stage_at', 'closed_at', 'lost_from'], serverSince: '0023_deal_stage_times.sql',
+  },
   { name: 'client_notes', key: byId, parent: ['clients', 'client_id'] },
   // After deals and clients. A client deleted takes its entries (on delete cascade; the store drops them too); a deal
   // deleted takes the ones that never reached a client and leaves the others off it (0012's trigger, then set null).
@@ -365,6 +376,7 @@ export function flatten(state) {
     id: d.id, name: d.name, sector: d.sector, priority: d.priority, stage: d.stage, next_step: d.next, value: d.value,
     owner_id: d.contact, client_id: d.clientId, contact_id: d.contactId, position: i, source: d.source,
     company_id: d.companyId, contact_ids: d.contactIds, close_date: d.closeDate, lost_reason: d.lostReason,
+    created_at: d.createdAt || null, stage_at: d.stageAt || null, closed_at: d.closedAt || null, lost_from: d.lostFrom || '',
   }));
 
   (state.contacts || []).forEach((c, i) => put('contacts', {
@@ -568,6 +580,7 @@ export function assemble(rowsByTable, { me } = {}) {
       contact: d.owner_id ?? '', next: d.next_step, contactId: d.contact_id ?? '', source: d.source,
       ...(d.client_id ? { clientId: d.client_id } : {}),
       companyId: d.company_id ?? '', contactIds: [...(d.contact_ids || [])], closeDate: d.close_date ?? '', lostReason: d.lost_reason ?? '',
+      createdAt: d.created_at ?? '', stageAt: d.stage_at ?? '', closedAt: d.closed_at ?? '', lostFrom: d.lost_from ?? '',
     })),
     clients,
     looseContacts: all('client_contacts').filter((x) => !x.client_id).sort(byPos).map(personOf),
