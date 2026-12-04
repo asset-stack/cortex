@@ -2,7 +2,7 @@
 // and weighted amount) through Closed won and Closed lost, or a table; a deal's record at #/pipeline/<id>, with its
 // company and contacts. Closed won makes the deal's company a customer (Pipeline and Clients edit, as Make client did).
 import { useCallback, useMemo, useState } from 'react';
-import { BarChart3, Building2, CalendarDays, Columns3, List, StickyNote, Trophy, XCircle } from 'lucide-react';
+import { BarChart3, Building2, CalendarDays, Columns3, List, StickyNote, Trash2, Trophy, XCircle } from 'lucide-react';
 import { useStore, useUsers } from '@/data/store';
 import { ALL_STAGES, DEAL_PRIORITIES, DEAL_STAGES, LEADS, LOST, STAGE_PROBABILITY, WON, dealStage, leadOf } from '@/data/boards';
 import { useAccess } from '@/lib/access';
@@ -110,6 +110,40 @@ function PipelineIndex() {
     onDrop: (e) => { e.preventDefault(); setOver(null); const id = e.dataTransfer.getData('text/plain'); if (id) move(id, stage); },
   } : {});
   const closeNew = useCallback(() => setAdding(null), []);
+  const [removing, setRemoving] = useState(null); // deals to delete
+  // Selected rows (§39): owner, priority and an open stage for any you can edit; a won deal keeps its stage and is never
+  // deleted here (it made a customer). Closed won and Closed lost are set one deal at a time (they ask first).
+  const bulk = (picked, clear) => {
+    if (!editable) return <span className="dimmer">View only</span>;
+    const notWon = picked.filter((d) => dealStage(d) !== WON);
+    const each = (list, f) => { list.forEach(f); clear(); };
+    return (
+      <>
+        <select className="field !w-auto !rounded-full !py-1 text-[13px]" aria-label="Assign owner" value=""
+          onChange={(e) => each(picked, (d) => actions.updateDeal(d.id, { contact: e.target.value }))}>
+          <option value="" disabled>Assign owner…</option>
+          {dealOwners.filter((o) => o.value).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>
+        {notWon.length > 0 && (
+          <select className="field !w-auto !rounded-full !py-1 text-[13px]" aria-label="Move to stage" value=""
+            onChange={(e) => each(notWon, (d) => actions.moveDeal(d.id, e.target.value))}>
+            <option value="" disabled>Move to…</option>
+            {DEAL_STAGES.map((s) => <option key={s} value={s}>{s}</option>)}
+          </select>
+        )}
+        <select className="field !w-auto !rounded-full !py-1 text-[13px]" aria-label="Set priority" value=""
+          onChange={(e) => each(picked, (d) => actions.updateDeal(d.id, { priority: e.target.value }))}>
+          <option value="" disabled>Priority…</option>
+          {DEAL_PRIORITIES.map((p) => <option key={p} value={p}>{p}</option>)}
+        </select>
+        {notWon.length > 0 && (
+          <button type="button" onClick={() => setRemoving({ list: notWon, clear })} className="inline-flex h-8 items-center gap-1 rounded-full px-3 font-semibold text-rose-200 hover:bg-white/10">
+            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />Delete{notWon.length < picked.length ? ` ${notWon.length}` : ''}
+          </button>
+        )}
+      </>
+    );
+  };
   const ownerOptions = [{ id: '', label: 'Everyone' }, { id: state.me, label: 'My deals' }];
   const dealOwners = [{ value: '', label: 'No owner' }, ...state.users.filter((u) => u.active !== false).map((u) => ({ value: u.id, label: u.name }))];
 
@@ -159,7 +193,12 @@ function PipelineIndex() {
               { id: 'stage', label: 'Stage', options: ALL_STAGES.map((s) => ({ value: s, label: s })), test: (d, v) => dealStage(d) === v },
               { id: 'priority', label: 'Priority', options: DEAL_PRIORITIES.map((p) => ({ value: p, label: p })), test: (d, v) => d.priority === v },
             ]}
-            textOf={(d) => [d.name, dealOrg(state, d), d.next].join(' ')} />
+            textOf={(d) => [d.name, dealOrg(state, d), d.next].join(' ')} bulk={bulk} />
+          <ConfirmModal open={Boolean(removing)} onClose={() => setRemoving(null)}
+            title={`Delete ${removing?.list.length === 1 ? removing.list[0].name : `${removing?.list.length} deals`}?`}
+            onConfirm={() => { removing.list.forEach((d) => actions.removeDeal(d.id)); removing.clear(); setRemoving(null); }}>
+            Their notes, meetings and links go too. Their companies and contacts stay.
+          </ConfirmModal>
         </div>
       ) : (
         <div className="mt-4 overflow-x-auto scroll-thin pb-2">

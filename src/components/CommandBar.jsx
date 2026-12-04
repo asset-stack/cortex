@@ -1,6 +1,7 @@
 // The ⌘K bar (docs/PHASE2.md §32): search everything the viewer can see (pages, boards, tasks, companies, contacts,
 // deals) and add a task in plain words (src/lib/quickAdd.js). Opens with ⌘K / Ctrl+K, "/" or "c"; "g" then a letter goes
-// to a page; "?" lists the keys. Everything it does goes through the store's own actions and rules.
+// to a page; "?" lists the keys. Empty, it lists the records you opened last (§39: in memory only, gone on reload).
+// Everything it does goes through the store's own actions and rules.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -30,6 +31,16 @@ const PAGES = [
 ];
 const typing = (el) => el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 const LIMIT = 6;
+
+// Records opened while Cortex stays open, newest first: [{ kind, id }].
+const RECORD = /^#\/(contacts|companies|pipeline)\/([^/?]+)/;
+let RECENT = [];
+const noteRecent = () => {
+  const m = RECORD.exec(window.location.hash);
+  if (!m) return;
+  const id = decodeURIComponent(m[2]);
+  RECENT = [{ kind: m[1], id }, ...RECENT.filter((x) => !(x.kind === m[1] && x.id === id))].slice(0, 8);
+};
 
 /** Opens the ⌘K bar from anywhere (the sidebar's Search button). */
 export const openCommandBar = () => window.dispatchEvent(new CustomEvent('cortex:command'));
@@ -61,9 +72,11 @@ export default function CommandBar() {
       if (e.key === '/' || e.key === 'c' || e.key === '?') { e.preventDefault(); setQ(e.key === '?' ? '?' : ''); setOpen(true); }
     };
     const onOpen = () => { setQ(''); setOpen(true); };
+    noteRecent();
+    window.addEventListener('hashchange', noteRecent);
     window.addEventListener('keydown', onKey);
     window.addEventListener('cortex:command', onOpen);
-    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('cortex:command', onOpen); };
+    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('cortex:command', onOpen); window.removeEventListener('hashchange', noteRecent); };
   }, [pages]);
 
   useEffect(() => {
@@ -85,7 +98,8 @@ export default function CommandBar() {
 
   const results = useMemo(() => {
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    if (!words.length || q.trim() === '?') return [];
+    if (q.trim() === '?') return [];
+    if (!words.length) return recents(); // eslint-disable-line no-use-before-define
     const hit = (...texts) => { const t = texts.join(' ').toLowerCase(); return words.every((w) => t.includes(w)); };
     const out = [];
     pages.filter((p) => hit(p.label)).forEach((p) => out.push({ kind: 'Go to', icon: ArrowRight, label: p.label, href: p.href }));
@@ -111,7 +125,25 @@ export default function CommandBar() {
         .forEach(({ c, inv }) => out.push({ kind: 'Invoices', icon: FileText, label: `${inv.number || 'Invoice'} · ${c.name}`, sub: inv.status, href: `#/companies/${encodeURIComponent(c.id)}` }));
     }
     return out;
-  }, [q, state, access, pages]);
+  }, [q, state, access, pages, open]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The records opened last that still exist and the viewer still sees.
+  function recents() {
+    if (!open) return [];
+    const contacts = allContacts(state);
+    return RECENT.map(({ kind, id }) => {
+      if (kind === 'companies') {
+        const c = findCompany(state, id);
+        return c && canViewCompany(state, c) && { kind: 'Recent', icon: Building, label: c.name, sub: 'Company', href: `#/companies/${encodeURIComponent(id)}` };
+      }
+      if (kind === 'contacts') {
+        const x = contacts.find((v) => v.id === id);
+        return x && { kind: 'Recent', icon: Contact, label: x.name || x.email, sub: ['Contact', findCompany(state, x.companyId)?.name].filter(Boolean).join(' · '), href: `#/contacts/${encodeURIComponent(id)}` };
+      }
+      const d = access.canView('pipeline') && (state.deals || []).find((v) => v.id === id);
+      return d && { kind: 'Recent', icon: Briefcase, label: d.name, sub: `Deal · ${dealStage(d)}`, href: `#/pipeline/${encodeURIComponent(id)}` };
+    }).filter(Boolean).slice(0, 5);
+  }
 
   // A new task comes first when nothing matches or the text reads as a task (a date, priority, @owner or #board);
   // otherwise it comes after the matches, so Enter opens the first match.
@@ -188,6 +220,9 @@ export default function CommandBar() {
               </li>
             );
           })}
+          {!q.trim() && items.length > 0 && !done && (
+            <li className="px-3 pb-1 pt-2 text-[12px] dimmer">Type to search, or ? for keys.</li>
+          )}
           {!items.length && !done && (
             <li className="grid gap-1.5 px-3 py-3 text-[13px] dim">
               <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider dimmer">Keys</div>

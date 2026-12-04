@@ -1632,3 +1632,11 @@ row: the pill or owner is a native select (`InlineSelect` in `src/components/crm
 store actions as the record page, so the same rules hold. A row you can't edit shows as before. Only Clients edit makes or
 unmakes a customer; a deal's stage goes through the board's own move, so Closed won and Closed lost still ask first, and a
 won deal stays won.
+
+## 39. Deals in bulk and recent records (no migration)
+
+- **Deals in bulk** (Pipeline › Table): select rows to assign an owner, set a priority, move to an open stage or delete.
+  A won deal keeps its stage and is never deleted here; Closed won and Closed lost are set one deal at a time, since
+  they ask first. Pipeline edit, as for one deal.
+- **Recent** (the ⌘K bar, nothing typed): the last five contacts, companies and deals you opened, newest first, that
+  still exist and you still see. Kept in memory while Cortex is open, never in storage.
