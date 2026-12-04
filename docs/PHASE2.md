@@ -1681,3 +1681,18 @@ name), `autoMap` gives it back to the name.
   brief; Reports' **Closed by month** (won amount, won and lost, average days from added to won) and the average days to
   win; the funnel counts a lost deal up to the stage it was lost from.
 
+## 44. Draft reply (no migration; the google function and a Gmail reconnect)
+
+- **What**: on an AI inbox suggestion (§33), the reply button opens a box for what the reply should say (optional) and
+  **Draft in Gmail**. The google function's `inbox-draft` reads that one message from the person's own Gmail (with their
+  own token, so nobody else's), has Claude write the reply (`draftPrompt()`: plain text, short, no invented facts,
+  `[placeholders]` for what only the writer knows, the email and the steer are data), and saves it as a **draft** in the
+  same thread (`replyMime()`: to its Reply-To else From, "Re:" once, In-Reply-To and References). Cortex never sends it:
+  the person reads, changes and sends it from Gmail (Open it).
+- **Privacy**: as §33, the message and the reply are only in memory; nothing goes into Cortex's database or the logs.
+- **Scope**: an inbox connect now asks for `gmail.compose` as well as `gmail.readonly` (`INBOX_SCOPES`). A connection from
+  before (read only) answers 409 "Reconnect your Gmail…", and the suggestion shows **Reconnect Gmail**. Triage still
+  needs only `gmail.readonly`.
+- **Before the function is redeployed** the route doesn't exist ("Not found."): the store says an admin needs to
+  redeploy it. Demo mode: "Google works in live mode only."
+

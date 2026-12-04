@@ -3569,7 +3569,7 @@ await check('inbox-triage: no API key → 503 (nothing read); not connected → 
   assert.equal(r.status, 401);
 });
 
-await check('inbox connect: any staff member, gmail.readonly only, back to the Dashboard; the callback opts in with inbox_share, and a missing Gmail tick saves nothing', async () => {
+await check('inbox connect: any staff member, gmail.readonly and gmail.compose (drafts, §44), back to the Dashboard; the callback opts in with inbox_share, and a missing Gmail tick saves nothing', async () => {
   const staff = { ...ME, admin: false };
   let r = await run('connect', { body: { origin: ORIGIN, purpose: 'inbox' }, routes: { [`${RPC}/google_me`]: () => reply(200, staff) } });
   assert.equal(r.status, 200, r.text);
@@ -3652,6 +3652,73 @@ await check('digestEmail: nothing → null; lists capped at 15; first name; link
   assert.match(m.text, /^Good morning Ana,/);
   assert.match(m.text, /• T14\n• and 2 more/);
   assert.match(m.text, /https:\/\/cortex\.assetstackai\.com\/#\/dashboard/);
+});
+
+// ── Draft reply (§44) ────────────────────────────────────────────────────────────────────────────────────────────
+
+const draftMsg = () => {
+  const m = gmailMessage('m1', '"Pat Example" <Pat@Westbay.example.com>', 'Demo next week?', 'Could you book us a demo by 10 Dec? Thanks', 1764723600000);
+  m.payload.headers.push({ name: 'Message-ID', value: '<abc@mail.example.com>' }, { name: 'References', value: '<zz@mail.example.com>' });
+  return m;
+};
+const draftRoutes = (over = {}) => ({
+  [`${RPC}/google_token`]: () => reply(200, { email: 'ana@example.com', refresh_token: 'stored-refresh-token', scopes: g.INBOX_SCOPES }),
+  [`${INBOX_GMAIL}/messages/m1`]: () => reply(200, draftMsg()),
+  [ANTHROPIC]: () => reply(200, { content: [{ type: 'text', text: 'Hi Pat,\n\nHappy to. Does [day] at [time] suit?\n' }] }),
+  [`${INBOX_GMAIL}/drafts`]: () => reply(200, { id: 'r-1', message: { id: 'x', threadId: 't-m1' } }),
+  ...over,
+});
+
+await check('inbox-draft: the caller’s own message → Claude (with their steer) → a threaded Gmail draft to the sender; nothing saved in Cortex', async () => {
+  const r = await run('inbox-draft', { body: { message_id: 'm1', note: 'Say yes, offer Thursday' }, env: AI_ENV, routes: draftRoutes() });
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual(r.data, { ok: true, draft_id: 'r-1', thread_id: 't-m1' });
+  const prompt = r.to(ANTHROPIC)[0].json().messages[0].content;
+  assert.match(prompt, /Could you book us a demo by 10 Dec\? Thanks/);
+  assert.match(prompt, /<steer>Say yes, offer Thursday<\/steer>/);
+  assert.doesNotMatch(prompt, /old stuff/, 'quoted history stays out');
+  const draft = r.to(`${INBOX_GMAIL}/drafts`)[0].json();
+  assert.equal(draft.message.threadId, 't-m1');
+  const mime = Buffer.from(draft.message.raw, 'base64url').toString();
+  assert.match(mime, /^To: "Pat Example" <pat@westbay\.example\.com>$/m);
+  assert.match(mime, /^Subject: Re: Demo next week\?$/m);
+  assert.match(mime, /^In-Reply-To: <abc@mail\.example\.com>$/m);
+  assert.match(mime, /^References: <zz@mail\.example\.com> <abc@mail\.example\.com>$/m);
+  const body = mime.split('\r\n\r\n').slice(1).join('').replace(/\r\n/g, '');
+  assert.match(Buffer.from(body, 'base64').toString(), /Does \[day\] at \[time\] suit\?/);
+  assert.equal(r.calls.filter((c) => c.url.startsWith(`${SUPABASE}/rest/v1/`) && !c.url.includes('google_token') && !c.url.includes('google_me')).length, 0, 'nothing written to Cortex');
+});
+
+await check('inbox-draft: no API key → 503; no compose scope → 409 reconnect (nothing read); a bad id → 400; a deleted email → 404; replying to yourself → 409', async () => {
+  let r = await run('inbox-draft', { body: { message_id: 'm1' }, routes: draftRoutes() });
+  assert.equal(r.status, 503);
+  r = await run('inbox-draft', { body: { message_id: 'm1' }, env: AI_ENV, routes: draftRoutes({ [`${RPC}/google_token`]: () => reply(200, { email: 'ana@example.com', refresh_token: 't', scopes: 'openid email https://www.googleapis.com/auth/gmail.readonly' }) }) });
+  assert.equal(r.status, 409);
+  assert.match(r.data.error, /Reconnect your Gmail/);
+  assert.equal(r.to(INBOX_GMAIL).length + r.to(ANTHROPIC).length, 0);
+  r = await run('inbox-draft', { body: { message_id: '../x' }, env: AI_ENV, routes: draftRoutes() });
+  assert.equal(r.status, 400);
+  r = await run('inbox-draft', { body: { message_id: 'm1' }, env: AI_ENV, routes: draftRoutes({ [`${INBOX_GMAIL}/messages/m1`]: () => reply(404, { error: { message: 'Not Found' } }) }) });
+  assert.deepEqual([r.status, r.data.error], [404, 'That email is no longer in your Gmail.']);
+  const own = draftMsg();
+  own.payload.headers[0].value = 'Ana <ana@example.com>';
+  r = await run('inbox-draft', { body: { message_id: 'm1' }, env: AI_ENV, routes: draftRoutes({ [`${INBOX_GMAIL}/messages/m1`]: () => reply(200, own) }) });
+  assert.equal(r.status, 409);
+  assert.equal(r.to(ANTHROPIC).length, 0);
+  r = await run('inbox-draft', { body: { message_id: 'm1' }, env: AI_ENV, auth: '', routes: draftRoutes() });
+  assert.equal(r.status, 401);
+});
+
+await check('draft helpers: hasGmailCompose (whole entries), replyMime (Re: once, Reply-To first, no header injection)', async () => {
+  assert.equal(g.hasGmailCompose(g.INBOX_SCOPES), true);
+  assert.equal(g.hasGmailCompose('https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.composeX'), false);
+  assert.equal(g.hasGmailCompose('https://mail.google.com/'), true);
+  const m = g.replyMime({ fromEmail: 'ana@example.com', to: 'pat@example.com', subject: 'RE: Hi\r\nBcc: evil@example.com', messageId: 'not-an-id', text: 'x' });
+  assert.match(m, /^Subject: RE: Hi Bcc: evil@example\.com$/m);
+  assert.doesNotMatch(m, /^Bcc:/m);
+  assert.doesNotMatch(m, /In-Reply-To|References/);
+  assert.match(g.INBOX_SCOPES, /gmail\.readonly/);
+  assert.match(g.INBOX_SCOPES, /gmail\.compose/);
 });
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed');

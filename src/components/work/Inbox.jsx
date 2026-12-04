@@ -1,8 +1,9 @@
 // The AI inbox on your own Dashboard (docs/PHASE2.md §33): tasks Claude suggests from your new Gmail. Accept puts one on
 // a board (with your edits), Dismiss hides it, and each links back to its thread in Gmail. Connect your Gmail (read only)
-// to start; it checks when the Dashboard opens and every 10 minutes while it stays open.
+// to start; it checks when the Dashboard opens and every 10 minutes while it stays open. Draft reply (§44) has Claude
+// write a reply, saved as a draft in that thread of your Gmail for you to check and send.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, ExternalLink, Inbox as InboxIcon, Loader2, Pencil, RefreshCw, X } from 'lucide-react';
+import { Check, ChevronDown, ExternalLink, Inbox as InboxIcon, Loader2, Pencil, RefreshCw, Reply, X } from 'lucide-react';
 import { useStore, useUsers } from '@/data/store';
 import { PRIORITY } from '@/data/boards';
 import { useAccess } from '@/lib/access';
@@ -105,7 +106,7 @@ export default function Inbox() {
           {status.connected && !rows.length && <p className="dimmer">Nothing to do from your email.</p>}
           <ul className="flex flex-col gap-2">
             {shown.map((x) => (
-              <Suggestion key={x.id} x={x} users={users} state={state} actions={actions} access={access} editing={editing === x.id}
+              <Suggestion key={x.id} x={x} users={users} state={state} actions={actions} access={access} editing={editing === x.id} onReconnect={connect}
                 onEdit={() => setEditing((e) => (e === x.id ? '' : x.id))} added={done[x.id]}
                 onAdded={(board, item) => { setDone((d) => ({ ...d, [x.id]: { board, item } })); setEditing(''); }} />
             ))}
@@ -124,7 +125,14 @@ export default function Inbox() {
   );
 }
 
-function Suggestion({ x, users, state, actions, access, editing, onEdit, added, onAdded }) {
+function Suggestion({ x, users, state, actions, access, editing, onEdit, added, onAdded, onReconnect }) {
+  const [drafting, setDrafting] = useState(false); // the steer box is open
+  const [steer, setSteer] = useState('');
+  const [draft, setDraft] = useState(null); // { busy } | { ok, thread_id } | { error, reconnect }
+  const makeDraft = async () => {
+    setDraft({ busy: true });
+    setDraft(await actions.draftReply(x.id, steer));
+  };
   const targets = (state.boards || []).filter((b) => access.canEditBoard(b));
   const home = personalBoard(state, x.owner) && access.canEditBoard(personalBoard(state, x.owner)) ? personalBoard(state, x.owner)
     : personalBoard(state, state.me) || targets.find((b) => b.module === 'projects') || targets[0];
@@ -161,6 +169,10 @@ function Suggestion({ x, users, state, actions, access, editing, onEdit, added, 
           <button type="button" onClick={accept} disabled={!f.boardId} className="btn-primary inline-flex h-8 items-center gap-1 rounded-full px-3 text-[12.5px] font-semibold">
             <Check className="h-3.5 w-3.5" aria-hidden="true" />Accept
           </button>
+          {x.messageId && (
+            <button type="button" onClick={() => { setDrafting((o) => !o); setDraft(null); }} aria-label="Draft reply" title="Draft reply" aria-expanded={drafting}
+              className={cn('grid h-8 w-8 place-items-center rounded-full', drafting ? 'chip-on' : 'chip')}><Reply className="h-3.5 w-3.5" /></button>
+          )}
           <button type="button" onClick={onEdit} aria-label="Edit before accepting" aria-expanded={editing} className="grid h-8 w-8 place-items-center rounded-full chip"><Pencil className="h-3.5 w-3.5" /></button>
           {x.threadId && (
             <a href={`https://mail.google.com/mail/u/0/#all/${encodeURIComponent(x.threadId)}`} target="_blank" rel="noreferrer" aria-label="Open in Gmail" title="Open in Gmail"
@@ -169,6 +181,29 @@ function Suggestion({ x, users, state, actions, access, editing, onEdit, added, 
           <button type="button" onClick={() => actions.dismissSuggestion(x.id)} aria-label="Dismiss" title="Dismiss" className="grid h-8 w-8 place-items-center rounded-full chip"><X className="h-3.5 w-3.5" /></button>
         </div>
       </div>
+      {drafting && (
+        <div className="mt-3 flex flex-col gap-2">
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <input className="field flex-1" aria-label="What should the reply say?" placeholder="What should the reply say? (optional)" maxLength={500}
+              value={steer} onChange={(e) => setSteer(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !draft?.busy) makeDraft(); }} />
+            <button type="button" onClick={makeDraft} disabled={draft?.busy} className="btn-primary inline-flex h-10 items-center justify-center gap-1.5 rounded-full px-4 text-[13px] font-semibold disabled:opacity-60">
+              {draft?.busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Reply className="h-4 w-4" aria-hidden="true" />}
+              {draft?.ok ? 'Draft again' : 'Draft in Gmail'}
+            </button>
+          </div>
+          {draft?.ok && (
+            <p role="status" className="flex items-center gap-1.5 text-[12.5px] text-emerald-300">
+              <Check className="h-3.5 w-3.5" aria-hidden="true" />Draft saved in Gmail.
+              <a href={`https://mail.google.com/mail/u/0/#all/${encodeURIComponent(draft.thread_id || x.threadId)}`} target="_blank" rel="noreferrer" className="font-semibold underline-offset-2 hover:underline">Open it</a>
+            </p>
+          )}
+          {draft?.error && (
+            <p role="alert" className="text-[12.5px] text-rose-200">
+              {draft.error}{draft.reconnect && <> <button type="button" onClick={onReconnect} className="font-semibold underline underline-offset-2">Reconnect Gmail</button></>}
+            </p>
+          )}
+        </div>
+      )}
       {editing && (
         <div className="mt-3 grid gap-2 sm:grid-cols-2">
           <input className="field sm:col-span-2" aria-label="Task" value={f.task} onChange={(e) => setF((v) => ({ ...v, task: e.target.value }))} />

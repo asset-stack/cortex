@@ -1516,6 +1516,18 @@ function createActions(mutate, mode) {
         deals: open.slice(0, 500).map((x) => ({ id: x.id, name: x.name, companyId: x.companyId || '' })),
       } });
     },
+    // Draft reply (§44): Claude writes a reply to one of my suggestions' emails, steered by `note`, and the google function
+    // saves it as a draft in that thread of my own Gmail. Nothing is kept in Cortex. → { ok, draft_id, thread_id } |
+    // { ok: false, error, reconnect? }
+    draftReply: async (id, note = '') => {
+      const x = mode.read((st) => (st.inbox || []).find((v) => v.id === id && v.user === st.me));
+      if (!x?.messageId) return { ok: false, error: 'That email can’t be found any more.' };
+      const r = await mode.invoke('google/inbox-draft', { message_id: x.messageId, note: textOf(note).trim().slice(0, 500) });
+      if (r.ok) return r;
+      // The google function from before §44 has no such route: an admin redeploys it (DEPLOY.md).
+      if (/^not found\.?$/i.test(r.error || '')) return { ok: false, error: 'Draft replies need the updated google function: an admin redeploys it (DEPLOY.md).' };
+      return { ...r, reconnect: /reconnect your gmail/i.test(r.error || '') };
+    },
     // Accept a suggestion as a task on `boardId` (one you edit), with your edits (task, due, priority, owner); its sender
     // and summary go in the task's first update, and its company / deal fill the board's Client / Deal columns when it has
     // them. → the new task's id, or false.

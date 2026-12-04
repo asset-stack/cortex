@@ -107,6 +107,11 @@ fields stay off and admins see a notice naming the file), so run it whenever you
 make sure `gmail.readonly` is listed (it already is if outreach mailboxes are connected). Each person then clicks
 **Connect Gmail** on their Dashboard.
 
+**Draft reply** (`docs/PHASE2.md` §44): in Google Cloud → OAuth consent screen → Data access, add
+`https://www.googleapis.com/auth/gmail.compose`; paste the updated `supabase/functions/google/index.ts` into the function
+and deploy it (the same redeploy as the AI inbox's). Then each person clicks **Reconnect Gmail** on a suggestion (or
+Disconnect and Connect on the Dashboard) once, so their connection can save drafts.
+
 **Automations** (`docs/PHASE2.md` §35): run `0021_rules.sql` (any time; check with
 `select to_regclass('public.automation_rules');`), then add rules in Settings → Automations.
 
