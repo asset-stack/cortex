@@ -14,7 +14,7 @@ import LeadIcon from '@/components/LeadIcon';
 import IndexTable from '@/components/crm/IndexTable';
 import { CreateContact, CreateDeal, parseAmountText } from '@/components/crm/CreateForms';
 import {
-  AssocPicker, AssocRow, Monogram, OwnerCell, Panel, PanelAction, Property, QuickAction, RecordCard, RecordLayout,
+  AssocPicker, AssocRow, InlineSelect, Monogram, OwnerCell, Panel, PanelAction, Property, QuickAction, RecordCard, RecordLayout,
 } from '@/components/crm/Record';
 import { Links, NextSteps, Timeline } from '@/components/crm/Profile';
 import {
@@ -89,7 +89,7 @@ function useCloser() {
 }
 
 function PipelineIndex() {
-  const { state } = useStore();
+  const { state, actions } = useStore();
   const users = useUsers();
   const access = useAccess();
   const editable = access.canEdit('pipeline');
@@ -111,16 +111,22 @@ function PipelineIndex() {
   } : {});
   const closeNew = useCallback(() => setAdding(null), []);
   const ownerOptions = [{ id: '', label: 'Everyone' }, { id: state.me, label: 'My deals' }];
+  const dealOwners = [{ value: '', label: 'No owner' }, ...state.users.filter((u) => u.active !== false).map((u) => ({ value: u.id, label: u.name }))];
 
   const columns = [
     {
       id: 'name', label: 'Deal name', fixed: true, get: (d) => d.name,
       render: (d) => <a href={href(d.id)} className="flex min-w-[180px] items-center gap-2"><LeadIcon lead={leadOf(d)} className="shrink-0" /><span className="hover:underline">{d.name}</span></a>,
     },
-    { id: 'stage', label: 'Deal stage', get: (d) => ALL_STAGES.indexOf(dealStage(d)), text: dealStage, render: (d) => <span className="whitespace-nowrap rounded-full chip px-2.5 py-1 text-[12px]">{dealStage(d)}</span> },
+    { id: 'stage', label: 'Deal stage', get: (d) => ALL_STAGES.indexOf(dealStage(d)), text: dealStage, render: (d) => (
+      // Through the board's own move: Closed won and Closed lost ask first (Make client, the reason). A won deal stays won.
+      <InlineSelect label="Deal stage" value={dealStage(d)} options={ALL_STAGES.filter((s) => s !== WON || access.canEdit('clients')).map((s) => ({ value: s, label: s }))} readOnly={!editable || dealStage(d) === WON} onSave={(v) => move(d.id, v)}>
+        <span className="whitespace-nowrap rounded-full chip px-2.5 py-1 text-[12px]">{dealStage(d)}</span>
+      </InlineSelect>
+    ) },
     { id: 'amount', label: 'Amount', get: (d) => Number(d.value) || 0, render: (d) => <span className="font-bold tnum">{compactMoney(d.value)}</span> },
     { id: 'close', label: 'Close date', get: (d) => d.closeDate, render: (d) => (d.closeDate ? <span className="whitespace-nowrap">{shortDate(d.closeDate)}</span> : <span className="dimmer">—</span>) },
-    { id: 'owner', label: 'Deal owner', get: (d) => users[d.contact]?.name || '', render: (d) => <OwnerCell userId={d.contact} /> },
+    { id: 'owner', label: 'Deal owner', get: (d) => users[d.contact]?.name || '', render: (d) => <InlineSelect label="Deal owner" value={d.contact || ''} options={dealOwners} readOnly={!editable} onSave={(v) => actions.updateDeal(d.id, { contact: v })}><OwnerCell userId={d.contact} /></InlineSelect> },
     {
       id: 'company', label: 'Company', get: (d) => findCompany(state, companyIdOf(d))?.name || '',
       render: (d) => { const c = findCompany(state, companyIdOf(d)); return c ? <a href={`#/companies/${encodeURIComponent(c.id)}`} className="hover:underline">{c.name}</a> : <span className="dimmer">—</span>; },

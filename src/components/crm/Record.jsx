@@ -214,3 +214,19 @@ export function useRecord(find) {
   const { state, actions } = useStore();
   return { state, actions, record: find(state) };
 }
+
+/** A table cell you can change in place (§38): `children` (the pill or owner it shows) with a native select over it, so
+ *  a click or the keyboard opens the list. `readOnly` shows it as it is. `options`: [{ value, label }]. */
+export function InlineSelect({ label, value, options, onSave, readOnly, children }) {
+  if (readOnly) return children;
+  return (
+    <span className="relative inline-flex max-w-full items-center rounded-full focus-within:ring-2 focus-within:ring-white/60 hover:bg-white/10">
+      {children}
+      <select aria-label={label} title={`Change ${label.toLowerCase()}`} value={value ?? ''} onChange={(e) => { if (e.target.value !== (value ?? '')) onSave(e.target.value); }}
+        className="absolute inset-0 h-full w-full cursor-pointer appearance-none opacity-0">
+        {!options.some((o) => o.value === (value ?? '')) && <option value={value ?? ''} disabled>—</option>}
+        {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
+    </span>
+  );
+}

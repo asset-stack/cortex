@@ -9,7 +9,7 @@ import { ConfirmModal, Modal, PageHeader } from '@/components/ui';
 import IndexTable from '@/components/crm/IndexTable';
 import { CreateCompany, CreateContact, CreateDeal } from '@/components/crm/CreateForms';
 import {
-  AssocPicker, AssocRow, LifecyclePill, Monogram, OwnerCell, Panel, PanelAction, Property, QuickAction, RecordCard, RecordLayout,
+  AssocPicker, AssocRow, InlineSelect, LifecyclePill, Monogram, OwnerCell, Panel, PanelAction, Property, QuickAction, RecordCard, RecordLayout,
 } from '@/components/crm/Record';
 import { Links, NextSteps, Timeline } from '@/components/crm/Profile';
 import LeadIcon from '@/components/LeadIcon';
@@ -51,6 +51,10 @@ function CompanyIndex() {
     });
   }, [state]);
   const userOptions = state.users.filter((u) => u.active !== false).map((u) => ({ value: u.id, label: u.name }));
+  const ownerOptions = [{ value: '', label: 'No owner' }, ...userOptions];
+  // Only Clients edit makes (or unmakes) a customer; a Pipeline editor moves prospects between Lead and Opportunity.
+  const lifecycleOptions = (r) => Object.entries(LIFECYCLES).filter(([k]) => access.canEdit('clients') || PROSPECT.includes(k)).map(([k, l]) => ({ value: k, label: l.label }));
+  const locked = (r) => !canEditCompany(state, r);
 
   const columns = [
     {
@@ -65,8 +69,8 @@ function CompanyIndex() {
         </a>
       ),
     },
-    { id: 'owner', label: 'Company owner', get: (r) => users[r.contact]?.name || '', render: (r) => <OwnerCell userId={r.contact} /> },
-    { id: 'lifecycle', label: 'Lifecycle stage', get: (r) => Object.keys(LIFECYCLES).indexOf(lifecycleOf(r)), text: (r) => LIFECYCLES[lifecycleOf(r)].label, render: (r) => <LifecyclePill company={r} /> },
+    { id: 'owner', label: 'Company owner', get: (r) => users[r.contact]?.name || '', render: (r) => <InlineSelect label="Company owner" value={r.contact || ''} options={ownerOptions} readOnly={locked(r)} onSave={(v) => actions.updateCompany(r.id, { owner: v })}><OwnerCell userId={r.contact} /></InlineSelect> },
+    { id: 'lifecycle', label: 'Lifecycle stage', get: (r) => Object.keys(LIFECYCLES).indexOf(lifecycleOf(r)), text: (r) => LIFECYCLES[lifecycleOf(r)].label, render: (r) => <InlineSelect label="Lifecycle stage" value={lifecycleOf(r)} options={lifecycleOptions(r)} readOnly={locked(r) || (!isProspect(r) && !access.canEdit('clients'))} onSave={(v) => actions.updateCompany(r.id, { lifecycle: v })}><LifecyclePill company={r} /></InlineSelect> },
     { id: 'industry', label: 'Industry', get: (r) => r.sector, render: (r) => r.sector || <span className="dimmer">—</span> },
     { id: 'city', label: 'City', get: (r) => r.city, render: (r) => r.city || <span className="dimmer">—</span> },
     { id: 'phone', label: 'Phone', hidden: true, get: (r) => r.phone, render: (r) => r.phone || <span className="dimmer">—</span> },

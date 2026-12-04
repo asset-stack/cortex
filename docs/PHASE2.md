@@ -1624,3 +1624,11 @@ version that uses it. The `google` Edge Function (§9) gains the route `outreach
 - **Quick peek**: Contacts, Companies and the Pipeline's table have a Preview button on each row (`peek` on
   `IndexTable`, `src/components/crm/Peek.jsx`): the record's key properties, associations, open tasks and latest notes in
   a side panel, read-only, with Open to go to the record. ↑ / ↓ (or k / j) step through the list as filtered and sorted.
+
+## 38. Edit in place from the lists (no migration)
+
+Contacts (owner, lead status), Companies (owner, lifecycle) and the Pipeline's table (stage, owner) change right in the
+row: the pill or owner is a native select (`InlineSelect` in `src/components/crm/Record.jsx`), saved through the same
+store actions as the record page, so the same rules hold. A row you can't edit shows as before. Only Clients edit makes or
+unmakes a customer; a deal's stage goes through the board's own move, so Closed won and Closed lost still ask first, and a
+won deal stays won.

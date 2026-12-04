@@ -7,7 +7,7 @@ import { ConfirmModal, PageHeader } from '@/components/ui';
 import IndexTable from '@/components/crm/IndexTable';
 import { CreateContact, CreateDeal } from '@/components/crm/CreateForms';
 import {
-  AssocPicker, AssocRow, LeadStatusPill, LifecyclePill, Monogram, OwnerCell, Panel, PanelAction, Property, QuickAction, RecordCard,
+  AssocPicker, AssocRow, InlineSelect, LeadStatusPill, LifecyclePill, Monogram, OwnerCell, Panel, PanelAction, Property, QuickAction, RecordCard,
   RecordLayout,
 } from '@/components/crm/Record';
 import { Links, NextSteps, Timeline } from '@/components/crm/Profile';
@@ -42,6 +42,9 @@ function ContactIndex() {
     });
   }, [state]);
   const userOptions = state.users.filter((u) => u.active !== false).map((u) => ({ value: u.id, label: u.name }));
+  const ownerOptions = [{ value: '', label: 'No owner' }, ...userOptions];
+  const leadOptions = [{ value: '', label: 'No lead status' }, ...Object.keys(LEAD_STATUSES).map((s) => ({ value: s, label: s }))];
+  const locked = (r) => !canEditCompany(state, r.company);
 
   const columns = [
     {
@@ -60,8 +63,8 @@ function ContactIndex() {
     { id: 'company', label: 'Company', get: (r) => r.company?.name || '', render: (r) => (r.company ? <a href={`#/companies/${encodeURIComponent(r.company.id)}`} className="hover:underline">{r.company.name}</a> : <span className="dimmer">—</span>) },
     { id: 'role', label: 'Job title', get: (r) => r.role, render: (r) => r.role || <span className="dimmer">—</span> },
     { id: 'phone', label: 'Phone', get: (r) => r.phone, render: (r) => r.phone || <span className="dimmer">—</span> },
-    { id: 'owner', label: 'Contact owner', get: (r) => users[r.owner]?.name || '', render: (r) => <OwnerCell userId={r.owner} /> },
-    { id: 'lead', label: 'Lead status', get: (r) => r.leadStatus, render: (r) => <LeadStatusPill value={r.leadStatus} /> },
+    { id: 'owner', label: 'Contact owner', get: (r) => users[r.owner]?.name || '', render: (r) => <InlineSelect label="Contact owner" value={r.owner || ''} options={ownerOptions} readOnly={locked(r)} onSave={(v) => actions.updatePerson(r.id, { owner: v })}><OwnerCell userId={r.owner} /></InlineSelect> },
+    { id: 'lead', label: 'Lead status', get: (r) => r.leadStatus, render: (r) => <InlineSelect label="Lead status" value={r.leadStatus || ''} options={leadOptions} readOnly={locked(r)} onSave={(v) => actions.updatePerson(r.id, { leadStatus: v })}><LeadStatusPill value={r.leadStatus} /></InlineSelect> },
     { id: 'lifecycle', label: 'Lifecycle stage', get: (r) => (r.company ? LIFECYCLES[lifecycleOf(r.company)].label : 'Lead'), render: (r) => <LifecyclePill company={r.company} value={r.company ? undefined : 'lead'} /> },
     { id: 'deals', label: 'Deals', hidden: true, get: (r) => r.deals, render: (r) => <span className="tnum">{r.deals}</span> },
     { id: 'billing', label: 'Billing', hidden: true, get: (r) => (r.billing ? 1 : 0), text: (r) => (r.billing ? 'Yes' : ''), render: (r) => (r.billing ? 'Billing' : '') },
