@@ -3261,6 +3261,22 @@ await check('automation rules (§35): matching, filled names, owners, due days, 
   assert.equal(r.describeRule(rules[0], { boardName: 'Demos' }), 'When a deal reaches Demos: “Prepare demo for {deal}” on Demos for its owner, due in 2 days, High');
 });
 
+await check('deal import (§42): a HubSpot deal export maps Deal Name, Associated Company and Close Date', async () => {
+  const { autoMap, normalise } = await import('../src/lib/importers.js');
+  const headers = ['Deal Name', 'Associated Company', 'Amount', 'Deal Stage', 'Close Date', 'Deal owner'];
+  const m = autoMap(headers, 'deals');
+  assert.equal(headers[m.name], 'Deal Name');
+  assert.equal(headers[m.company], 'Associated Company');
+  assert.equal(headers[m.closeDate], 'Close Date');
+  const r = normalise('deals', ['Harbour renewal', ' Harbour   Construction ', '$12,000', 'Demos', '2027-02-15', ''], m, { users: [], me: 'u1' });
+  assert.equal(r.company, 'Harbour Construction');
+  assert.equal(r.closeDate, '2027-02-15');
+  assert.equal(r.value, 12000);
+  // A file with only "Company" keeps it as the deal's name (the linker matches it to a company later).
+  const m2 = autoMap(['Company', 'Amount'], 'deals');
+  assert.equal(m2.name, 0); assert.equal(m2.company, -1);
+});
+
 await check('pipelineReport (§41): totals, win rate, funnel reached counts, by owner and by lead', async () => {
   const { pipelineReport } = await import('../src/lib/companies.js');
   const r = pipelineReport([

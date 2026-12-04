@@ -1655,3 +1655,11 @@ rate (won ÷ closed), average won deal, open and weighted pipeline; the funnel (
 included, lost left out since where a deal was lost isn't kept, and the share that went on from the stage before); and
 open, weighted, won and win rate by owner and by lead. From deals as they are now: no history by month until deals keep
 when they changed stage.
+
+## 42. Deals import with company and close date (no migration)
+
+Settings → Import → Deals reads a deal's **Company** (HubSpot's "Associated Company", "Company name", "Account name") and
+**Close date** (0018's columns). The company is matched by name; one not in Cortex yet comes in as an opportunity when
+the importer may add one (not for a row that's already a deal here). Before 0018 has run, both are left out. The Name
+is required, so when another field took the only header it matches (a file whose one "Company" column is the deal's
+name), `autoMap` gives it back to the name.

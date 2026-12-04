@@ -311,6 +311,27 @@ function createActions(mutate, mode) {
     });
     return true;
   };
+  // Deals from a CSV (§42): `company` (a name) becomes `companyId`: the company by name, else a new opportunity when the
+  // importer may add one (a name that matches nothing is otherwise left for the deal-to-company linker). Before 0018 has
+  // run, no company or close date.
+  const linkImportedDeals = (d, records) => {
+    const norm = (v) => String(v ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+    return (records || []).map((r) => {
+      if (!r) return r;
+      const { company: name = '', ...rest } = r;
+      if (!crmReady()) { delete rest.closeDate; return rest; }
+      if (!name.trim()) return rest;
+      let company = d.clients.find((c) => norm(c.name) === norm(name));
+      // No new company for a row that's already a deal here (it's skipped, or fills in its contact's $0 deal).
+      const known = d.deals.some((x) => norm(x.name) === norm(rest.name));
+      if (!company && !known && canAddCompany(d, 'opportunity')) {
+        company = newClient(d, { name: name.trim().replace(/\s+/g, ' '), sector: rest.sector || '', lastContact: '', contact: rest.contact || d.me, status: '', group: '', priority: '' });
+        Object.assign(company, { lifecycle: 'opportunity', domain: '', phone: '', city: '', source: rest.source || '' });
+        d.clients.unshift(company);
+      }
+      return company ? { ...rest, companyId: company.id } : rest;
+    });
+  };
   // fn runs only when the signed-in user may do it; otherwise false and nothing changes.
   const editing = (module, fn) => mutate((d) => (canEdit(d, module) ? fn(d) : false));
   const admin = (fn) => mutate((d) => (isAdmin(d) ? fn(d) : false));
@@ -397,6 +418,7 @@ function createActions(mutate, mode) {
         d.contacts.unshift(...added);
         if (!mode.live) added.forEach((c) => contactPipelineLocal(d, c.id, '')); // live: the contact_pipeline trigger
       } else if (kind === 'deals') {
+        records = linkImportedDeals(d, records); // eslint-disable-line no-param-reassign
         // Imported contacts that replied already made their $0 deal (the contact automation): the deal's row in the file
         // fills it in instead of being skipped as a duplicate. It stays linked to its contact.
         const made = new Map(d.deals.filter((x) => x.contactId && !toNum(x.value)).map((x) => [normName(x.name), x]));

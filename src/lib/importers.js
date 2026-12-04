@@ -67,6 +67,9 @@ export const FIELDS = {
     field('contact', 'Owner', 'user', ['owner', 'contact', 'deal owner', 'assigned to', 'assignee', 'account manager']),
     field('next', 'Next step', 'text', ['next step', 'next steps', 'next action', 'next']),
     field('source', 'Lead', 'text', ['lead', 'lead source', 'source', 'partner', 'channel']),
+    // 0018 (§42): the deal's company by name (one not in Cortex yet comes in as an opportunity) and its close date.
+    field('company', 'Company', 'text', ['associated company', 'company name', 'account name', 'company', 'account', 'organisation', 'organization']),
+    field('closeDate', 'Close date', 'date', ['close date', 'expected close date', 'closing date', 'expected close', 'close']),
   ],
   tasks: [
     field('name', 'Name', 'text', ['name', 'task', 'title', 'task name', 'item'], NAME),
@@ -153,11 +156,17 @@ export function autoMap(headers, kind, board) {
     });
     return mapping;
   };
-  const mapping = pick({});
+  let mapping = pick({});
+  // The name is required: when another field took the only header it matches (a deals file whose one "Company" column
+  // is the deal's name), the name gets it back (§42).
+  if (mapping.name === -1) {
+    const best = pairs.find((p) => p.key === 'name');
+    if (best) mapping = pick({ name: best.hi });
+  }
   // A field still unmatched takes its bare header (clients' "Contact"), and the rest are matched again around it.
   const bare = fields.find((f) => f.bare && mapping[f.key] === -1);
   const hi = bare ? (headers || []).findIndex((h) => words(h) === bare.bare) : -1;
-  return hi >= 0 ? pick({ [bare.key]: hi }) : mapping;
+  return hi >= 0 ? pick({ ...(mapping.name >= 0 && mapping.name !== hi ? { name: mapping.name } : {}), [bare.key]: hi }) : mapping;
 }
 
 // ── Value parsing ────────────────────────────────────────────────────────────
@@ -435,6 +444,7 @@ export function normalise(kind, row, mapping, { users = [], me = '', board, now 
       return {
         name, sector: get('sector'), value: parseMoney(get('value')), priority: priority(get('priority'), true),
         stage: dealStage(get('stage')), contact: owner('contact') || me, next: get('next'), source: leadSource(get('source')),
+        company: get('company').replace(/\s+/g, ' '), closeDate: toYmd(get('closeDate')),
       };
     case 'tasks': {
       const status = taskStatus(get('status'));
