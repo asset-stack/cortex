@@ -211,6 +211,19 @@ const fixture = () => ({
     { id: 'ml-1', user: U1, text: 'Call the printer', done: false, position: 0, createdAt: '2026-10-21T01:00:00.000Z' },
     { id: 'ml-2', user: U1, text: 'Ideas for the deck', done: true, position: 1, createdAt: '2026-10-21T02:00:00.000Z' },
   ],
+  // Saved list views (0024): by list, then position.
+  listViews: [
+    { id: 'lv-1', user: U1, list: 'contacts', name: 'Open deals', config: { view: 'all', q: '', filters: { leadStatus: 'Open deal' } }, position: 0, createdAt: '2026-10-22T01:00:00.000Z' },
+    { id: 'lv-2', user: U1, list: 'deals', name: 'Mine, by value', config: { view: 'mine', sort: { by: 'amount', dir: 'desc' }, hidden: ['lead'] }, position: 0, createdAt: '2026-10-22T02:00:00.000Z' },
+  ],
+  // Proposals (0024): newest first.
+  proposals: [
+    { id: 'pr-2', dealId: 'd-1', clientId: '', number: 'P-2026-002', title: 'Pilot', status: 'sent', issuedOn: '2026-10-23', validUntil: '2026-11-22',
+      intro: 'Thanks for the time.', terms: 'Prices in AUD.', items: [{ id: 'li-1', desc: 'Licence', qty: 1, unit: 12000 }], gst: true, createdBy: U1,
+      sentAt: '2026-10-23T03:00:00.000Z', decidedAt: '', createdAt: '2026-10-23T02:00:00.000Z' },
+    { id: 'pr-1', dealId: '', clientId: '', number: 'P-2026-001', title: 'Draft', status: 'draft', issuedOn: '', validUntil: '', intro: '', terms: '',
+      items: [], gst: false, createdBy: '', sentAt: '', decidedAt: '', createdAt: '2026-10-22T02:00:00.000Z' },
+  ],
   // Automation rules (0021): in their order.
   rules: [
     { id: 'ru-1', name: 'Prep demos', trigger: 'deal_stage', match: 'Demos', sourceBoard: '', boardId: 'b-1', task: 'Prepare demo for {deal}', owner: 'record',
@@ -328,7 +341,7 @@ await check('assemble: order and state fields', () => {
   const back = assemble(flatten(s), { me: U1 });
   assert.deepEqual(Object.keys(back).sort(), ['approvals', 'boards', 'channels', 'clients', 'contacts', 'deals', 'emails', 'lastRead',
     'messages', 'org', 'sequences', 'users', 'moduleAccess', 'routines', 'todos', 'timeEntries', 'payments', 'bankStatements',
-    'expenses', 'subscriptions', 'tools', 'mailboxes', 'outreachNotes', 'outreachSheet', 'calendarEvents', 'crmEntries', 'myList', 'looseContacts', 'inbox', 'rules'].sort());
+    'expenses', 'subscriptions', 'tools', 'mailboxes', 'outreachNotes', 'outreachSheet', 'calendarEvents', 'crmEntries', 'myList', 'looseContacts', 'inbox', 'rules', 'listViews', 'proposals'].sort());
   assert.deepEqual(back.crmEntries, s.crmEntries, 'CRM entries newest first, every field back');
   assert.deepEqual(back.myList, s.myList, 'My list in its order, every field back');
   assert.deepEqual(back.boards.map((b) => b.id), ['b-ana', 'b-ben', 'b-web', 'b-gen', 'b-post', 'b-events']);
@@ -1451,11 +1464,11 @@ await check('sync: loadAll pages every table and normalises rows', async () => {
 // the schema cache") loses that feature, not the workspace.
 const NOT_FOUND = { code: 'PGRST205', message: "Could not find the table 'public.crm_entries' in the schema cache" };
 await check('sync: a table whose migration hasn’t run (TABLES since) is left out — no rows, no realtime, no writes — and the rest loads', async () => {
-  assert.deepEqual(TABLES.filter((t) => t.since).map((t) => [t.name, t.since]), [['crm_entries', '0012_crm_profile.sql'], ['my_list', '0017_my_list.sql'], ['inbox_suggestions', '0020_inbox.sql'], ['automation_rules', '0021_rules.sql']]);
+  assert.deepEqual(TABLES.filter((t) => t.since).map((t) => [t.name, t.since]), [['crm_entries', '0012_crm_profile.sql'], ['my_list', '0017_my_list.sql'], ['list_views', '0024_crm_more.sql'], ['proposals', '0024_crm_more.sql'], ['inbox_suggestions', '0020_inbox.sql'], ['automation_rules', '0021_rules.sql']]);
   const { sb, sync } = setup({ deals: [{ id: 'd1', name: 'D', value: 0, position: 0 }] });
   sb.failures.push({ table: 'crm_entries', method: 'select', ...NOT_FOUND, sticky: true });
   assert.deepEqual(await sync.probe(), ['crm_entries']);
-  assert.deepEqual(sb.calls.filter((c) => c.columns === 'id').map((c) => [c.table, c.columns, c.range]), [['crm_entries', 'id', [0, 0]], ['my_list', 'id', [0, 0]], ['inbox_suggestions', 'id', [0, 0]], ['automation_rules', 'id', [0, 0]]], 'one small select per since table');
+  assert.deepEqual(sb.calls.filter((c) => c.columns === 'id').map((c) => [c.table, c.columns, c.range]), [['crm_entries', 'id', [0, 0]], ['my_list', 'id', [0, 0]], ['list_views', 'id', [0, 0]], ['proposals', 'id', [0, 0]], ['inbox_suggestions', 'id', [0, 0]], ['automation_rules', 'id', [0, 0]]], 'one small select per since table');
   sync.subscribe(() => {});
   const tables = sb.channels.at(-1).handlers.map((h) => h.filter.table);
   assert.ok(!tables.includes('crm_entries') && tables.includes('deals') && tables.length === TABLES.length - 1, 'left out of realtime');
@@ -4762,6 +4775,72 @@ await check('export: a sheet per synced table (none missing, except tables the d
   assert.equal(sheetName('Tasks', taken), 'Tasks 2');
   assert.deepEqual([cellValue(null), cellValue(3), cellValue(true), cellValue(['u1', 'x'], new Map([['u1', 'Dale']])), cellValue({ people: ['u1'] }, new Map([['u1', 'Dale']]))],
     ['', 3, true, 'Dale, x', '{"people":["Dale"]}']);
+});
+
+// ── 0024: proposals, saved views, emails on records (docs/PHASE2.md §46–§48) ──
+const prop = await import('../src/lib/proposals.js');
+await check('proposals: numbers, totals, a new draft, cleaned edits and what each status does to its deal', () => {
+  assert.equal(prop.nextNumber([], '2026-12-04'), 'P-2026-001');
+  assert.equal(prop.nextNumber([{ number: 'P-2026-007' }, { number: 'P-2025-020' }, { number: 'X' }], '2026-12-04'), 'P-2026-008');
+  assert.deepEqual(prop.proposalTotals({ gst: true, items: [{ qty: 2, unit: 100.555 }, { qty: '1', unit: '$1,000' }] }),
+    { lines: [{ qty: 2, unit: 100.555, amount: 201.11 }, { qty: '1', unit: '$1,000', amount: 1000 }], subtotal: 1201.11, gst: 120.11, total: 1321.22 });
+  assert.equal(prop.proposalTotals({ gst: false, items: [{ qty: 1, unit: 50 }] }).total, 50);
+  let n = 0;
+  const p = prop.newProposal({ deal: { id: 'd1', name: 'Deal', value: 42000, companyId: 'c1' }, company: { id: 'c1', name: 'Rivertown' }, proposals: [], me: 'u1', today: '2026-12-04', makeId: () => `i${++n}` });
+  assert.equal(p.title, 'AssetStack for Rivertown');
+  assert.equal(p.validUntil, '2027-01-03');
+  assert.equal(p.status, 'draft');
+  assert.deepEqual(p.items, [{ id: 'i1', desc: 'AssetStack platform: annual subscription', qty: 1, unit: 42000 }]);
+  assert.deepEqual(prop.cleanProposalPatch({ title: '  T  ', issuedOn: 'soon', status: 'accepted', items: [{ desc: 'x', qty: '', unit: '12.5' }], gst: 0 }, () => 'z'),
+    { title: 'T', issuedOn: '', items: [{ id: 'z', desc: 'x', qty: 1, unit: 12.5 }], gst: true });
+  const stages = ['Opportunities', 'Contacted', 'First meetings', 'Demos', 'Proposal sent'];
+  const sent = prop.statusChange({ ...p, items: [{ qty: 1, unit: 50000 }] }, 'sent', { now: 'T1', deal: { stage: 'Demos', value: 42000 }, stages });
+  assert.deepEqual(sent, { proposal: { status: 'sent', sentAt: 'T1', decidedAt: '' }, deal: { stage: 'Proposal sent', value: 50000 } });
+  assert.equal(prop.statusChange(p, 'sent', { now: 'T1', deal: { stage: 'Proposal sent', value: 42000 }, stages }).deal, null, 'nothing to change');
+  assert.equal(prop.statusChange(p, 'sent', { now: 'T1', deal: { stage: 'Won', clientId: 'c1', value: 1 }, stages }).deal, null, 'a won deal is left alone');
+  assert.deepEqual(prop.statusChange({ ...p, status: 'sent', sentAt: 'T1' }, 'accepted', { now: 'T2', stages }).proposal, { status: 'accepted', decidedAt: 'T2', sentAt: 'T1' });
+  assert.deepEqual(prop.statusChange({ ...p, status: 'declined', sentAt: 'T1', decidedAt: 'T2' }, 'draft', { now: 'T3', stages }).proposal, { status: 'draft', sentAt: '', decidedAt: '' });
+  assert.equal(prop.statusChange(p, 'draft', { now: 'T' }), null, 'already a draft');
+  assert.equal(prop.statusChange(p, 'nope', { now: 'T' }), null);
+});
+
+const lv = await import('../src/lib/listViews.js');
+await check('saved views: names, configs (columns sorted, blank filters gone), same-config and my own only', () => {
+  assert.equal(lv.cleanViewName('  Big   deals \n'), 'Big deals');
+  assert.equal(lv.cleanViewName('x'.repeat(99)).length, lv.VIEW_NAME_MAX);
+  assert.deepEqual(lv.cleanConfig({ view: 'open', q: 'rail', filters: { owner: 'u1', lead: '' }, sort: { id: 'amount', dir: 'up' }, columns: new Set(['stage', 'amount', 'stage']), extra: 1 }),
+    { view: 'open', q: 'rail', filters: { owner: 'u1' }, sort: { id: 'amount', dir: 'asc' }, columns: ['amount', 'stage'] });
+  assert.ok(lv.sameConfig({ columns: ['b', 'a'], filters: { x: '1', y: '' } }, { columns: new Set(['a', 'b']), filters: { x: '1' } }));
+  assert.ok(!lv.sameConfig({ q: 'a' }, { q: 'b' }));
+  const st = { me: 'u1', listViews: [
+    { id: '2', user: 'u1', list: 'deals', position: 1 }, { id: '1', user: 'u1', list: 'deals', position: 0 },
+    { id: '3', user: 'u2', list: 'deals', position: 0 }, { id: '4', user: 'u1', list: 'contacts', position: 0 },
+  ] };
+  assert.deepEqual(lv.viewsOf(st, 'deals').map((v) => v.id), ['1', '2']);
+});
+
+const crmMail = await import('../src/lib/crmEmails.js');
+await check('emails on records: a deal’s contacts and its company’s, matched by address, only where the viewer sees the company', () => {
+  const st = {
+    me: 'u1', users: [{ id: 'u1', role: 'superadmin', active: true }], moduleAccess: [],
+    clients: [{ id: 'c1', name: 'Co', lifecycle: 'opportunity', contacts: [{ id: 'k1', name: 'Kim', email: 'Kim@Example.com' }, { id: 'k2', name: 'Lee', email: 'lee@example.com' }] }],
+    looseContacts: [{ id: 'k3', name: 'Ash', email: 'ash@example.com' }],
+    deals: [{ id: 'd1', companyId: 'c1', contactIds: ['k3'] }, { id: 'd2', contactIds: [] }],
+  };
+  assert.deepEqual(crmMail.contactsOfRecord(st, { dealId: 'd1' }).map((c) => c.id).sort(), ['k1', 'k2', 'k3']);
+  assert.deepEqual(crmMail.contactsOfRecord(st, { dealId: 'd2' }), []);
+  assert.deepEqual(crmMail.contactsOfRecord(st, { companyId: 'c1' }).map((c) => c.id), ['k1', 'k2']);
+  const threads = [
+    { mailbox: 'm', threadId: 't1', prospectEmail: 'kim@example.com', subject: 'Hi', firstAt: '2026-11-01T00:00:00Z', lastSentAt: '2026-11-03T00:00:00Z', sentCount: 2 },
+    { mailbox: 'm', threadId: 't2', prospectEmail: 'ash@example.com', subject: 'Yo', firstAt: '2026-11-05T00:00:00Z', replyAt: '2026-11-06T00:00:00Z' },
+    { mailbox: 'm', threadId: 't3', prospectEmail: 'other@example.com', firstAt: '2026-11-07T00:00:00Z' },
+  ];
+  const rows = crmMail.emailsForContacts(st, threads, ['k1', 'k3']);
+  assert.deepEqual(rows.map((r) => [r.threadId, r.contactId, crmMail.emailStatus(r)]), [['t2', 'k3', 'Replied'], ['t1', 'k1', 'No reply yet']]);
+  assert.equal(rows[1].sentCount, 2);
+  assert.equal(crmMail.emailRow({ mailbox_id: 'm', thread_id: 't', contact_id: 'k', bounce_at: 'x' }).id, 'm:t');
+  assert.equal(crmMail.emailStatus({ bounceAt: 'x' }), 'Bounced');
+  assert.equal(crmMail.emailStatus({ autoAt: 'x' }), 'Auto-reply');
 });
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed');

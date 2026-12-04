@@ -1,7 +1,7 @@
 // The CRM profile's sections (docs/PHASE2.md §19), shared by a deal's profile (Pipeline) and a client's (Clients):
 // Tasks (board tasks linked to it), Timeline (notes and meetings) and Links. `target`: { dealId } or { clientId }.
 import { useEffect, useId, useRef, useState } from 'react';
-import { CalendarDays, ExternalLink, FileText, Link2, Pencil, Plus, StickyNote, Trash2 } from 'lucide-react';
+import { CalendarDays, ExternalLink, FileText, Link2, Mail, Pencil, Plus, StickyNote, Trash2 } from 'lucide-react';
 import { useStore, useUsers } from '@/data/store';
 import { PRIORITY } from '@/data/boards';
 import { Avatar, AvatarStack } from '@/components/ui';
@@ -11,6 +11,8 @@ import { boardHref } from '@/lib/boards';
 import { LINK_LABELS, URL_MAX, canAddEntry, canChangeEntry, linksOf, timelineOf } from '@/lib/crm';
 import { ago, localYmd, safeUrl, shortDate } from '@/lib/format';
 import { clientTasks, dealTasks, isWaiting, whereOf } from '@/lib/work';
+import { allContacts } from '@/lib/companies';
+import { contactsOfRecord, emailStatus, lastAt } from '@/lib/crmEmails';
 import { cn } from '@/lib/cn';
 
 const ICON = 'grid h-8 w-8 shrink-0 place-items-center rounded-full dimmer hover:bg-white/10 hover:text-white';
@@ -211,6 +213,61 @@ export function Timeline({ target }) {
       <ol className="mt-3 flex flex-col gap-2.5">
         {list.map((e) => (form?.id === e.id ? null : <Entry key={e.id} e={e} onEdit={(x) => setForm({ ...x })} onRemoved={() => focusOn('heading')} />))}
       </ol>
+    </section>
+  );
+}
+
+// ── Emails ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+const EMAIL_TONE = { Replied: 'bg-emerald-500/25 text-emerald-100', Bounced: 'bg-rose-500/25 text-rose-100', 'Auto-reply': 'bg-amber-500/25 text-amber-100', 'No reply yet': 'bg-white/10 dim' };
+
+/**
+ * Emails with a record's contacts (0024, §46): outreach threads from the team's connected mailboxes, matched by the
+ * contact's address. Headers only (who, when, our subject, whether they replied); never the text. Read when the record
+ * opens; hidden before 0024 has run.
+ */
+export function Emails({ target }) {
+  const { state, crm } = useStore();
+  const contacts = contactsOfRecord(state, target);
+  const ids = contacts.map((c) => c.id).sort().join(',');
+  const [res, setRes] = useState(null);
+  useEffect(() => {
+    let live = true;
+    if (!ids) { setRes({ ok: true, rows: [] }); return undefined; }
+    crm?.emails(ids.split(',')).then((r) => { if (live) setRes(r); });
+    return () => { live = false; };
+  }, [crm, ids]);
+  if (!crm || res?.missing) return null;
+  const names = new Map(allContacts(state).map((c) => [c.id, c.name || c.email]));
+  const rows = res?.ok ? res.rows : [];
+  return (
+    <section>
+      <Heading>Emails{rows.length > 0 && <span className="ml-1.5 dimmer font-semibold">({rows.length})</span>}</Heading>
+      {!res && <p className="mt-1 dimmer">Loading…</p>}
+      {res && !res.ok && <p className="mt-1 text-rose-200">Couldn’t load emails.</p>}
+      {res?.ok && rows.length === 0 && <p className="mt-1 dimmer">No emails yet.</p>}
+      {rows.length > 0 && (
+        <ol className="mt-3 flex flex-col gap-2.5">
+          {rows.map((e) => {
+            const status = emailStatus(e);
+            const when = lastAt(e);
+            return (
+              <li key={e.id} className="flex items-start gap-3 rounded-2xl bg-white/[0.06] p-3">
+                <Mail className="mt-0.5 h-4 w-4 shrink-0 dim" aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="min-w-0 truncate font-semibold">{e.subject || '(no subject)'}</span>
+                    <span className={cn('rounded-full px-2 py-0.5 text-[11.5px] font-semibold', EMAIL_TONE[status])}>{status}</span>
+                  </div>
+                  <div className="mt-0.5 text-[12.5px] dim">
+                    {[`${e.sender || 'Us'} → ${names.get(e.contactId) || e.to}`, e.sentCount > 1 && `${e.sentCount} emails`, when && shortDate(when.slice(0, 10))].filter(Boolean).join(' · ')}
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      )}
     </section>
   );
 }

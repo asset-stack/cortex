@@ -1,0 +1,258 @@
+// Proposals on a deal (0024, docs/PHASE2.md §48): drafted, printed (Print / PDF, the invoice's print sheet) and marked
+// Sent / Accepted / Declined in Cortex. Pipeline view reads them, Pipeline edit writes them (the store's
+// editing('pipeline') ⇄ 0024's policies). Marking one Sent moves its open deal to Proposal sent at the proposal's
+// ex-GST total (statusChange in src/lib/proposals.js).
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { FileText, Plus, Printer, Trash2, Trophy, X } from 'lucide-react';
+import { useStore } from '@/data/store';
+import { useAccess } from '@/lib/access';
+import { ConfirmModal, Drawer } from '@/components/ui';
+import { printCard } from '@/pages/clients/invoice';
+import { allContacts, findCompany } from '@/lib/companies';
+import { PROPOSAL_LIMITS, PROPOSAL_STATUS, proposalTotals, proposalsOf } from '@/lib/proposals';
+import { formatAbn, fullDate, money2, shortDate } from '@/lib/format';
+import { cn } from '@/lib/cn';
+
+const str = (v) => String(v ?? '');
+const BTN = 'inline-flex h-9 items-center gap-1.5 rounded-full chip px-3.5 text-[13px] font-semibold disabled:cursor-not-allowed disabled:opacity-50';
+
+export function ProposalPill({ status }) {
+  const s = PROPOSAL_STATUS[status] || PROPOSAL_STATUS.draft;
+  return <span className={cn('rounded-full px-2 py-0.5 text-[11.5px] font-semibold', s.tone)}>{s.label}</span>;
+}
+
+/** The deal's proposals panel: the list, New proposal and the editor. `onWin` makes the deal Closed won. */
+export default function Proposals({ deal, onWin }) {
+  const { state, actions, missing } = useStore();
+  const access = useAccess();
+  const [openId, setOpenId] = useState('');
+  if (missing.includes('proposals') || !access.canView('pipeline')) return null;
+  const editable = access.canEdit('pipeline');
+  const list = proposalsOf(state, deal.id);
+  const open = list.find((p) => p.id === openId);
+  const create = () => { const id = actions.addProposal(deal.id); if (id) setOpenId(id); };
+  return (
+    <section>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-bold">Proposals{list.length > 0 && <span className="ml-1.5 dimmer font-semibold">({list.length})</span>}</h3>
+        {editable && <button type="button" onClick={create} className={BTN}><Plus className="h-3.5 w-3.5" aria-hidden="true" />New proposal</button>}
+      </div>
+      {list.length === 0 && <p className="mt-1 dimmer">No proposals yet.</p>}
+      {list.length > 0 && (
+        <ul className="mt-3 flex flex-col gap-2">
+          {list.map((p) => (
+            <li key={p.id}>
+              <button type="button" onClick={() => setOpenId(p.id)} className="flex w-full items-center gap-3 rounded-2xl bg-white/[0.06] p-3 text-left hover:bg-white/10">
+                <FileText className="h-4 w-4 shrink-0 dim" aria-hidden="true" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-semibold">{p.title || 'Untitled proposal'}</span>
+                  <span className="block text-[12.5px] dim">{[p.number, p.issuedOn && shortDate(p.issuedOn)].filter(Boolean).join(' · ')}</span>
+                </span>
+                <span className="shrink-0 text-right">
+                  <span className="block font-bold tnum">{money2(proposalTotals(p).total)}</span>
+                  <ProposalPill status={p.status} />
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Drawer open={Boolean(open)} onClose={() => setOpenId('')} title={open ? open.number || 'Proposal' : ''} width={680}>
+        {open && <ProposalEditor key={open.id} p={open} deal={deal} editable={editable} onWin={onWin} onRemoved={() => setOpenId('')} />}
+      </Drawer>
+    </section>
+  );
+}
+
+/** A number field's text while typing ('' and '1.' allowed), saved as a number. */
+const numText = (v) => (v === 0 || v ? String(v) : '');
+
+function ProposalEditor({ p, deal, editable, onWin, onRemoved }) {
+  const { state, actions } = useStore();
+  const ref = useRef(null);
+  const [draft, setDraft] = useState(() => ({ ...p, items: p.items.map((x) => ({ ...x, qty: numText(x.qty), unit: numText(x.unit) })) }));
+  const [confirm, setConfirm] = useState(false);
+  useEffect(() => { setDraft((d) => ({ ...d, status: p.status, sentAt: p.sentAt, decidedAt: p.decidedAt })); }, [p.status, p.sentAt, p.decidedAt]);
+  const readOnly = !editable;
+  const set = (k) => (e) => setDraft((d) => ({ ...d, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
+  const setItem = (id, k) => (e) => setDraft((d) => ({ ...d, items: d.items.map((x) => (x.id === id ? { ...x, [k]: e.target.value } : x)) }));
+  const fields = ['title', 'number', 'issuedOn', 'validUntil', 'intro', 'terms', 'gst'];
+  const dirty = fields.some((k) => draft[k] !== p[k])
+    || JSON.stringify(draft.items.map((x) => [x.id, x.desc, Number(x.qty || 0), Number(x.unit || 0)]))
+      !== JSON.stringify(p.items.map((x) => [x.id, x.desc, Number(x.qty || 0), Number(x.unit || 0)]));
+  const save = () => (dirty ? actions.updateProposal(p.id, Object.fromEntries([...fields, 'items'].map((k) => [k, draft[k]]))) !== false : true);
+  // Leaving the editor (or printing, or changing status) saves what's typed.
+  const latest = useRef(save);
+  latest.current = save;
+  useEffect(() => () => { if (editable) latest.current(); }, [editable]);
+  const t = proposalTotals({ ...draft, items: draft.items.map((x) => ({ ...x, qty: x.qty === '' ? 1 : x.qty })) });
+  const status = (s) => { if (save()) actions.setProposalStatus(p.id, s); };
+  const print = () => { if (editable) save(); printCard(ref.current); };
+  const won = Boolean(deal.clientId);
+  const field = 'field';
+
+  return (
+    <div ref={ref} className="invoice-card">
+      <div className="no-print flex flex-col gap-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <ProposalPill status={p.status} />
+          <span className="text-[12.5px] dim">
+            {[p.sentAt && `Sent ${shortDate(p.sentAt.slice(0, 10))}`, p.decidedAt && `${PROPOSAL_STATUS[p.status]?.label} ${shortDate(p.decidedAt.slice(0, 10))}`].filter(Boolean).join(' · ')}
+          </span>
+          <button type="button" onClick={print} className={cn(BTN, 'ml-auto')}><Printer className="h-3.5 w-3.5" aria-hidden="true" />Print / PDF</button>
+        </div>
+        {editable && (
+          <div className="flex flex-wrap gap-2">
+            {p.status === 'draft' && <button type="button" onClick={() => status('sent')} className="btn-primary inline-flex h-9 items-center rounded-full px-4 text-[13px] font-semibold">Mark sent</button>}
+            {p.status !== 'draft' && p.status !== 'accepted' && <button type="button" onClick={() => status('accepted')} className={BTN}>Accepted</button>}
+            {p.status !== 'draft' && p.status !== 'declined' && <button type="button" onClick={() => status('declined')} className={BTN}>Declined</button>}
+            {p.status !== 'draft' && <button type="button" onClick={() => status('draft')} className={BTN}>Back to draft</button>}
+          </div>
+        )}
+        {p.status === 'accepted' && !won && onWin && editable && (
+          <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-emerald-400/15 p-3 text-[13px]">
+            <span className="flex-1">Accepted. Close the deal as won to make {deal.name} a client.</span>
+            <button type="button" onClick={onWin} className={BTN}><Trophy className="h-3.5 w-3.5" aria-hidden="true" />Won</button>
+          </div>
+        )}
+
+        <label className="block">
+          <span className="mb-1 block text-[12.5px] dim">Title</span>
+          <input className={field} value={draft.title} maxLength={PROPOSAL_LIMITS.title} onChange={set('title')} readOnly={readOnly} />
+        </label>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <label className="block">
+            <span className="mb-1 block text-[12.5px] dim">Number</span>
+            <input className={field} value={draft.number} maxLength={PROPOSAL_LIMITS.number} onChange={set('number')} readOnly={readOnly} />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[12.5px] dim">Date</span>
+            <input type="date" className={field} value={draft.issuedOn} onChange={set('issuedOn')} readOnly={readOnly} />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[12.5px] dim">Valid until</span>
+            <input type="date" className={field} value={draft.validUntil} onChange={set('validUntil')} readOnly={readOnly} />
+          </label>
+        </div>
+        <label className="block">
+          <span className="mb-1 block text-[12.5px] dim">Introduction</span>
+          <textarea className={cn(field, 'min-h-[96px]')} value={draft.intro} maxLength={PROPOSAL_LIMITS.intro} onChange={set('intro')} readOnly={readOnly} />
+        </label>
+
+        <div>
+          <div className="mb-1 text-[12.5px] dim">Items (ex GST)</div>
+          <ul className="flex flex-col gap-2">
+            {draft.items.map((x, i) => (
+              <li key={x.id} className="grid grid-cols-[72px_1fr] gap-2 rounded-2xl bg-white/[0.05] p-2 sm:grid-cols-[1fr_70px_120px_auto]">
+                <input className={cn(field, 'col-span-2 sm:col-span-1')} aria-label={`Item ${i + 1}`} placeholder="Description" value={x.desc}
+                  maxLength={PROPOSAL_LIMITS.desc} onChange={setItem(x.id, 'desc')} readOnly={readOnly} />
+                <input className={cn(field, 'tnum')} inputMode="decimal" aria-label={`Item ${i + 1} quantity`} placeholder="Qty" value={x.qty} onChange={setItem(x.id, 'qty')} readOnly={readOnly} />
+                <div className="flex items-center gap-2">
+                  <input className={cn(field, 'tnum')} inputMode="decimal" aria-label={`Item ${i + 1} unit price`} placeholder="Unit price" value={x.unit} onChange={setItem(x.id, 'unit')} readOnly={readOnly} />
+                  {editable && draft.items.length > 1 && (
+                    <button type="button" aria-label={`Remove item ${i + 1}`} onClick={() => setDraft((d) => ({ ...d, items: d.items.filter((y) => y.id !== x.id) }))}
+                      className="grid h-9 w-9 shrink-0 place-items-center rounded-full hover:bg-white/10 sm:hidden"><X className="h-4 w-4" aria-hidden="true" /></button>
+                  )}
+                </div>
+                {editable && draft.items.length > 1 && (
+                  <button type="button" aria-label={`Remove item ${i + 1}`} onClick={() => setDraft((d) => ({ ...d, items: d.items.filter((y) => y.id !== x.id) }))}
+                    className="hidden h-9 w-9 place-items-center self-center rounded-full hover:bg-white/10 sm:grid"><X className="h-4 w-4" aria-hidden="true" /></button>
+                )}
+              </li>
+            ))}
+          </ul>
+          {editable && draft.items.length < PROPOSAL_LIMITS.items && (
+            <button type="button" onClick={() => setDraft((d) => ({ ...d, items: [...d.items, { id: `li-${Math.random().toString(36).slice(2, 10)}`, desc: '', qty: '1', unit: '' }] }))} className={cn(BTN, 'mt-2')}>
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />Add item
+            </button>
+          )}
+          <dl className="mt-3 ml-auto grid w-full max-w-[280px] grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-[13.5px] tnum">
+            <dt className="dim">Subtotal</dt><dd className="text-right">{money2(t.subtotal)}</dd>
+            <dt className="dim">GST</dt><dd className="text-right">{money2(t.gst)}</dd>
+            <dt className="font-bold">Total</dt><dd className="text-right font-bold">{money2(t.total)}</dd>
+          </dl>
+          <label className="mt-2 flex items-center justify-end gap-2 text-[13px]">
+            <input type="checkbox" checked={draft.gst !== false} onChange={set('gst')} disabled={readOnly} />Add GST (10%)
+          </label>
+        </div>
+
+        <label className="block">
+          <span className="mb-1 block text-[12.5px] dim">Terms</span>
+          <textarea className={cn(field, 'min-h-[96px]')} value={draft.terms} maxLength={PROPOSAL_LIMITS.terms} onChange={set('terms')} readOnly={readOnly} />
+        </label>
+
+        {editable && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={save} disabled={!dirty} className="btn-primary inline-flex h-10 items-center rounded-full px-5 font-semibold disabled:opacity-50">Save</button>
+            <button type="button" onClick={() => setConfirm(true)} className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-full px-3 font-semibold text-rose-200 hover:bg-white/10">
+              <Trash2 className="h-4 w-4" aria-hidden="true" />Delete
+            </button>
+          </div>
+        )}
+      </div>
+      <PrintedProposal p={draft} deal={deal} org={state.org || {}} company={findCompany(state, p.clientId || deal.companyId)} state={state} />
+      <ConfirmModal open={confirm} onClose={() => setConfirm(false)} title={`Delete ${p.number || 'this proposal'}?`}
+        onConfirm={() => { latest.current = () => true; actions.removeProposal(p.id); setConfirm(false); onRemoved(); }} />
+    </div>
+  );
+}
+
+/** The printed copy: hidden on screen, shown only by its own Print / PDF (html.printing-invoice, as an invoice). */
+function PrintedProposal({ p, deal, org, company, state }) {
+  const t = proposalTotals({ ...p, items: p.items.map((x) => ({ ...x, qty: x.qty === '' ? 1 : x.qty })) });
+  const people = allContacts(state).filter((c) => (deal.contactIds || []).includes(c.id)).map((c) => c.name).filter(Boolean);
+  const supplier = str(org.businessName) || 'AssetStack';
+  const meta = [['Proposal', p.number], ['Date', p.issuedOn && fullDate(p.issuedOn)], ['Valid until', p.validUntil && fullDate(p.validUntil)]].filter(([, v]) => v);
+  return (
+    <div className="tax-invoice hidden">
+      <header className="ti-row">
+        <h1>{p.status === 'draft' ? 'Draft proposal' : 'Proposal'}</h1>
+        <div className="ti-supplier">
+          <div className="ti-name">{supplier}</div>
+          {str(org.abn) && <div>ABN {formatAbn(org.abn)}</div>}
+          {str(org.address) && <div className="ti-pre">{org.address}</div>}
+          {[str(org.email), str(org.phone)].filter(Boolean).length > 0 && <div>{[str(org.email), str(org.phone)].filter(Boolean).join(' · ')}</div>}
+        </div>
+      </header>
+      <section className="ti-row ti-parties">
+        <div>
+          <h2>Prepared for</h2>
+          <div className="ti-name">{company?.name || deal.name}</div>
+          {people.length > 0 && <div>Attn: {people.join(', ')}</div>}
+        </div>
+        <dl className="ti-meta">
+          {meta.map(([k, v]) => <Fragment key={k}><dt>{k}</dt><dd>{v}</dd></Fragment>)}
+        </dl>
+      </section>
+      {p.title && <div className="ti-heading">{p.title}</div>}
+      {p.intro && <p className="ti-block">{p.intro}</p>}
+      <table className="ti-lines">
+        <thead>
+          <tr><th>Description</th><th className="num">Qty</th><th className="num">Unit price (ex GST)</th><th className="num">Amount (ex GST)</th></tr>
+        </thead>
+        <tbody>
+          {t.lines.map((l) => (
+            <tr key={l.id}><td className="ti-pre">{l.desc}</td><td className="num">{l.qty}</td><td className="num">{money2(Number(l.unit) || 0)}</td><td className="num">{money2(l.amount)}</td></tr>
+          ))}
+        </tbody>
+      </table>
+      <table className="ti-totals">
+        <tbody>
+          <tr><th>Subtotal (ex GST)</th><td className="num">{money2(t.subtotal)}</td></tr>
+          {p.gst !== false && <tr><th>GST</th><td className="num">{money2(t.gst)}</td></tr>}
+          <tr className="ti-total"><th>{p.gst !== false ? 'Total (inc GST)' : 'Total'}</th><td className="num">{money2(t.total)}</td></tr>
+        </tbody>
+      </table>
+      {p.terms && (
+        <section className="ti-pay">
+          <h2>Terms</h2>
+          <p className="ti-block" style={{ marginTop: 0 }}>{p.terms}</p>
+        </section>
+      )}
+      <section className="ti-pay">
+        <h2>Acceptance</h2>
+        <div className="ti-sign"><div>Name</div><div>Signature</div><div>Date</div></div>
+      </section>
+    </div>
+  );
+}

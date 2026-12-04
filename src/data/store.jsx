@@ -5,8 +5,11 @@
 // can't do it; RLS is the real enforcement.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createSeed, demoMeetings, migrate } from './seed';
-import { ALL_STAGES, BOARD_SCHEMAS, WON, cleanDealPatch, hasDates, isDealTasks, isLead, leadOf, withPeople } from './boards';
+import { ALL_STAGES, BOARD_SCHEMAS, DEAL_STAGES, WON, cleanDealPatch, hasDates, isDealTasks, isLead, leadOf, withPeople } from './boards';
 import { LIVE, supabase } from '@/data/backend/client';
+import { cleanProposalPatch, newProposal, statusChange } from '@/lib/proposals';
+import { LISTS, VIEWS_PER_LIST, cleanConfig, cleanViewName, viewsOf } from '@/lib/listViews';
+import { emailRow, emailsForContacts } from '@/lib/crmEmails';
 import { TABLES, assemble, columnsKey, diff, flatten, normalizeRow, stable } from '@/data/backend/schema';
 import { createSync } from '@/data/backend/sync';
 import { GateScreen, Spinner } from '@/components/auth/AuthGate';
@@ -22,7 +25,7 @@ import { canAddEntry, canChangeEntry, carryDealEntriesLocal, cleanEntry, dropDea
 import { cleanListText, listOf, placeLine } from '@/lib/myList';
 import {
   LEAD_STATUSES, LIFECYCLES, PROSPECT, allContacts as allContactsOf, canAddCompany, canEditCompany, cleanDomain, findCompany, isProspect,
-  linkDealsToCompanies, stampDeals,
+  companyIdOf, linkDealsToCompanies, stampDeals,
 } from '@/lib/companies';
 import { alreadyThere, cleanRule, rulesFor, taskFor } from '@/lib/rules';
 import { categoryOf } from '@/lib/timesheet';
@@ -37,6 +40,19 @@ const KEY = 'assetstack-ops:v1';
 // Who has had a day's routine to-dos made in this page load (`${me}|${day}`): My Work asks ensureTodos once per key.
 // Demo reset and data adopted from another tab start it again.
 export const ensuredTodos = new Set();
+
+// A person's own screen preferences on this device (§47): where each list was left (view, search, filters, sort,
+// columns) and the records opened last. Only the store touches localStorage; screens use these.
+const PREF = 'cortex:pref:';
+export function readPref(key, fallback = null) {
+  try {
+    const raw = localStorage.getItem(PREF + key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch { return fallback; }
+}
+export function writePref(key, value) {
+  try { localStorage.setItem(PREF + key, JSON.stringify(value)); } catch { /* private mode or full: in memory only */ }
+}
 const SAVED = { state: 'saved', message: '' };
 // useStore().missing: tables the database doesn't have yet (live mode, a migration not run; never in demo mode).
 const NONE_MISSING = [];
@@ -1061,6 +1077,60 @@ function createActions(mutate, mode) {
 
     // ── Clients: edit access to clients ──
 
+    // ── Saved list views (0024, §47): only my own, like My list ──
+    addView: (list, name, config) => !absent('list_views') && mutate((d) => {
+      const clean = cleanViewName(name);
+      if (!clean || !LISTS.includes(list) || !d.me) return false;
+      const mine = viewsOf(d, list);
+      if (mine.length >= VIEWS_PER_LIST) return false;
+      const v = { id: uid(), user: d.me, list, name: clean, config: cleanConfig(config), position: mine.length ? Math.max(...mine.map((x) => x.position ?? 0)) + 1 : 0, createdAt: nowIso() };
+      (d.listViews ||= []).push(v);
+      return v.id;
+    }),
+    updateView: (id, patch = {}) => !absent('list_views') && mutate((d) => {
+      const v = (d.listViews || []).find((x) => x.id === id && x.user === d.me);
+      if (!v) return false;
+      if ('name' in patch) { const clean = cleanViewName(patch.name); if (!clean) return false; v.name = clean; }
+      if ('config' in patch) v.config = cleanConfig(patch.config);
+      return true;
+    }),
+    removeView: (id) => !absent('list_views') && mutate((d) => {
+      const before = (d.listViews || []).length;
+      d.listViews = (d.listViews || []).filter((x) => !(x.id === id && x.user === d.me));
+      return d.listViews.length < before;
+    }),
+
+    // ── Proposals (0024, §48): Pipeline edit ──
+    addProposal: (dealId) => !absent('proposals') && editing('pipeline', (d) => {
+      const deal = d.deals.find((x) => x.id === dealId);
+      if (!deal) return false;
+      const p = { id: uid(), ...newProposal({ deal, company: findCompany(d, companyIdOf(deal)), proposals: d.proposals || [], me: d.me, today: localYmd(), makeId: uid }), createdAt: nowIso() };
+      (d.proposals ||= []).unshift(p);
+      return p.id;
+    }),
+    updateProposal: (id, patch = {}) => !absent('proposals') && editing('pipeline', (d) => {
+      const p = (d.proposals || []).find((x) => x.id === id);
+      if (!p) return false;
+      Object.assign(p, cleanProposalPatch(patch, uid));
+      return true;
+    }),
+    // Draft / Sent / Accepted / Declined. Sent moves its open deal to Proposal sent and makes the deal's value the
+    // proposal's ex-GST total (statusChange in src/lib/proposals.js).
+    setProposalStatus: (id, status) => !absent('proposals') && editing('pipeline', (d) => {
+      const p = (d.proposals || []).find((x) => x.id === id);
+      const deal = p && d.deals.find((x) => x.id === p.dealId);
+      const change = p && statusChange(p, status, { now: nowIso(), deal, stages: DEAL_STAGES });
+      if (!change) return false;
+      Object.assign(p, change.proposal);
+      if (change.deal && deal) Object.assign(deal, change.deal);
+      return true;
+    }),
+    removeProposal: (id) => !absent('proposals') && editing('pipeline', (d) => {
+      const before = (d.proposals || []).length;
+      d.proposals = (d.proposals || []).filter((x) => x.id !== id);
+      return d.proposals.length < before;
+    }),
+
     addClient: (name) => editing('clients', (d) => {
       const c = newClient(d, { name, lastContact: localYmd() });
       d.clients.unshift(c);
@@ -1853,7 +1923,8 @@ function DemoProvider({ children }) {
 
   const outreach = useMemo(() => demoOutreach(state), [state]);
   const calendar = useMemo(() => demoCalendar(), []);
-  const value = useMemo(() => ({ state, actions, sync: SAVED, google: DEMO_GOOGLE, outreach, calendar, missing: NONE_MISSING }), [state, actions, outreach, calendar]);
+  const crm = useMemo(() => demoCrm(state), [state]);
+  const value = useMemo(() => ({ state, actions, sync: SAVED, google: DEMO_GOOGLE, outreach, calendar, crm, missing: NONE_MISSING }), [state, actions, outreach, calendar, crm]);
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
 }
 
@@ -1961,6 +2032,25 @@ function demoOutreach(state) {
 }
 
 const OUTREACH_DAY = { sent: 'sent_on', replies: 'reply_on', logged: 'date_logged' };
+// Emails on a record's timeline (0024, §46), read on demand: emails(contactIds) → { ok, rows } | { ok: false, missing }.
+// Live: crm_emails() (whoever sees the contact); without 0024 it answers missing and the record shows none. Demo: the
+// demo's outreach threads by the same rule (emailsForContacts).
+function demoCrm(state) {
+  return { emails: async (ids = []) => ({ ok: true, rows: emailsForContacts(state, state?.outreachThreads || [], ids) }) };
+}
+function liveCrm() {
+  return {
+    emails: async (ids = []) => {
+      if (!ids.length) return { ok: true, rows: [] };
+      try {
+        const { data, error } = await supabase.rpc('crm_emails', { p_contacts: ids });
+        if (error) return /PGRST202|42883|crm_emails/.test(`${error.code} ${error.message}`) ? { ok: false, missing: true } : { ok: false, error: error.message };
+        return { ok: true, rows: (data || []).map((t) => emailRow(t)) };
+      } catch (e) { return { ok: false, error: e?.message || 'Request failed' }; }
+    },
+  };
+}
+
 function liveOutreach(syncOutreach, flush, syncGmail) {
   const failed = (error) => ({ ok: false, error: error?.message || String(error || 'Request failed') });
   const day = (v) => String(v ?? '').slice(0, 10);
@@ -2554,7 +2644,8 @@ function LiveProvider({ userId, children }) {
   const outreach = useMemo(() => liveOutreach(actions.syncOutreach, flushSoon, actions.syncOutreachGmail), [actions, flushSoon]);
   const calendar = useMemo(() => liveCalendar(actions.syncCalendar), [actions]);
   const missing = phase.missing?.length ? phase.missing : NONE_MISSING;
-  const value = useMemo(() => ({ state, actions, sync, google, outreach, calendar, missing }), [state, actions, sync, google, outreach, calendar, missing]);
+  const crm = useMemo(() => liveCrm(), []);
+  const value = useMemo(() => ({ state, actions, sync, google, outreach, calendar, crm, missing }), [state, actions, sync, google, outreach, calendar, crm, missing]);
 
   if (phase.status === 'error') {
     return (

@@ -141,6 +141,12 @@ const COLUMNS = {
   },
   // My list (0017): each person's own lines at the top of their Dashboard; only its owner reads or writes them.
   my_list: { id: 'id', user_id: 'fk', text: t, done: 'bool', position: 'int', created_at: 'ts' },
+  // 0024 (§47, §48): your own saved list views; a deal's proposals.
+  list_views: { id: 'id', user_id: 'fk', list: t, name: t, config: 'json', position: 'int', created_at: 'ts' },
+  proposals: {
+    id: 'id', deal_id: 'fk', client_id: 'fk', number: t, title: t, status: t, issued_on: 'date', valid_until: 'date', intro: t, terms: t,
+    items: 'json', gst: 'bool', created_by: 'fk', sent_at: 'ts', decided_at: 'ts', created_at: 'ts',
+  },
   // Automation rules (0021, §35): everyone reads, admins write.
   automation_rules: {
     id: 'id', name: t, trigger: t, match: t, source_board: t, board_id: t, task: t, owner: t, due_in: 'intOrNull', priority: t, active: 'bool',
@@ -208,6 +214,9 @@ export const TABLES = [
   // deleted takes the ones that never reached a client and leaves the others off it (0012's trigger, then set null).
   { name: 'crm_entries', key: byId, setNull: { deal_id: 'deals', user_id: 'profiles' }, since: '0012_crm_profile.sql' },
   { name: 'my_list', key: byId, since: '0017_my_list.sql' }, // after profiles; the database has only your own rows
+  { name: 'list_views', key: byId, since: '0024_crm_more.sql' }, // the same: your own views only (§47)
+  // After deals and clients (§48).
+  { name: 'proposals', key: byId, since: '0024_crm_more.sql', setNull: { deal_id: 'deals', client_id: 'clients' } },
   // After profiles, clients, client_contacts and deals; the database has only your own rows.
   { name: 'inbox_suggestions', key: byId, since: '0020_inbox.sql' },
   { name: 'automation_rules', key: byId, since: '0021_rules.sql' },
@@ -457,6 +466,14 @@ export function flatten(state) {
   (state.myList || []).forEach((x) => put('my_list', {
     id: x.id, user_id: x.user || null, text: x.text, done: Boolean(x.done), position: x.position ?? 0, created_at: x.createdAt,
   }));
+  (state.listViews || []).forEach((v) => put('list_views', {
+    id: v.id, user_id: v.user || null, list: v.list, name: v.name, config: v.config || {}, position: v.position ?? 0, created_at: v.createdAt || null,
+  }));
+  (state.proposals || []).forEach((x) => put('proposals', {
+    id: x.id, deal_id: x.dealId || null, client_id: x.clientId || null, number: x.number, title: x.title, status: x.status || 'draft',
+    issued_on: x.issuedOn || null, valid_until: x.validUntil || null, intro: x.intro, terms: x.terms, items: x.items || [], gst: x.gst !== false,
+    created_by: x.createdBy || null, sent_at: x.sentAt || null, decided_at: x.decidedAt || null, created_at: x.createdAt || null,
+  }));
   (state.rules || []).forEach((r, i) => put('automation_rules', {
     id: r.id, name: r.name, trigger: r.trigger, match: r.match, source_board: r.sourceBoard, board_id: r.boardId, task: r.task, owner: r.owner,
     due_in: r.dueIn, priority: r.priority, active: r.active !== false, position: i, created_by: r.createdBy || null, created_at: r.createdAt || null,
@@ -653,6 +670,15 @@ export function assemble(rowsByTable, { me } = {}) {
     // In its order (position, then when it was added).
     myList: all('my_list').sort((a, b) => (a.position ?? 0) - (b.position ?? 0) || cmp(a.created_at || '', b.created_at || '') || cmp(a.id, b.id))
       .map((x) => ({ id: x.id, user: x.user_id ?? '', text: x.text ?? '', done: Boolean(x.done), position: x.position ?? 0, createdAt: x.created_at ?? '' })),
+    listViews: all('list_views').sort((a, b) => cmp(a.list || '', b.list || '') || (a.position ?? 0) - (b.position ?? 0) || cmp(a.created_at || '', b.created_at || '') || cmp(a.id, b.id))
+      .map((v) => ({ id: v.id, user: v.user_id ?? '', list: v.list, name: v.name ?? '', config: v.config || {}, position: v.position ?? 0, createdAt: v.created_at ?? '' })),
+    // Newest first.
+    proposals: all('proposals').sort((a, b) => cmp(b.created_at || '', a.created_at || '') || cmp(a.id, b.id)).map((x) => ({
+      id: x.id, dealId: x.deal_id ?? '', clientId: x.client_id ?? '', number: x.number ?? '', title: x.title ?? '', status: x.status || 'draft',
+      issuedOn: x.issued_on ?? '', validUntil: x.valid_until ?? '', intro: x.intro ?? '', terms: x.terms ?? '',
+      items: Array.isArray(x.items) ? x.items : [], gst: x.gst !== false, createdBy: x.created_by ?? '', sentAt: x.sent_at ?? '',
+      decidedAt: x.decided_at ?? '', createdAt: x.created_at ?? '',
+    })),
     // By day, then start time (all-day first).
     calendarEvents: all('calendar_events').sort((a, b) => cmp(a.day || '', b.day || '') || cmp(a.starts_at || '', b.starts_at || '')
       || cmp(a.id, b.id)).map((x) => ({

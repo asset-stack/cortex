@@ -51,6 +51,7 @@ const migration20 = await readFile(new URL('supabase/migrations/0020_inbox.sql',
 const migration21 = await readFile(new URL('supabase/migrations/0021_rules.sql', root), 'utf8');
 const migration22 = await readFile(new URL('supabase/migrations/0022_schedule.sql', root), 'utf8');
 const migration23 = await readFile(new URL('supabase/migrations/0023_deal_stage_times.sql', root), 'utf8');
+const migration24 = await readFile(new URL('supabase/migrations/0024_crm_more.sql', root), 'utf8');
 const setupAdmins = await readFile(new URL('supabase/setup-admins.sql', root), 'utf8');
 
 // The parts of a Supabase project the migration relies on. auth.uid() / auth.jwt() read the same
@@ -5312,6 +5313,14 @@ async function syncWriteCheck({ david, alice, boss, hello, early, newcomer, boar
       { id: uid(), mailbox: '', pinned: false, body: 'For every mailbox', author: david, createdAt: '2026-10-06T00:00:00.000Z' },
     ],
     outreachSheet: 'https://docs.google.com/spreadsheets/d/1ExampleSyncCheckSheetId0123456789/edit#gid=0',
+    // Saved list views and proposals (0024).
+    listViews: [{ id: uid(), user: david, list: 'deals', name: 'Sync view', position: 0, createdAt: '2026-10-25T00:00:00.000Z',
+      config: { view: 'open', q: 'rail', filters: { owner: david }, sort: { id: 'amount', dir: 'desc' }, columns: ['amount', 'stage'] } }],
+    proposals: [{
+      id: uid(), dealId: dl, clientId: cli, number: 'P-2026-001', title: 'Sync proposal', status: 'sent', issuedOn: '2026-10-20', validUntil: '2026-11-19',
+      intro: 'Hello', terms: 'Terms', items: [{ id: 'li-1', desc: 'Subscription', qty: 1, unit: 1500.5 }], gst: true, createdBy: david,
+      sentAt: '2026-10-20T01:00:00.000Z', decidedAt: '', createdAt: '2026-10-19T00:00:00.000Z',
+    }],
     myList: [{ id: uid(), user: david, text: 'Sync check line', done: true, position: 1, createdAt: '2026-10-25T00:00:00.000Z' }],
     // Automation rules (0021): admins save them.
     rules: [{ id: uid(), name: 'Sync rule', trigger: 'task_status', match: 'Done', sourceBoard: '', boardId: 'b-x', task: 'Follow up {task}', owner: 'actor',
@@ -6956,6 +6965,96 @@ async function phase23(ctx) {
   return ctx;
 }
 
+async function phase24(ctx) {
+  const { alice, hello, david, carol } = ctx;
+  // 138. 0024 runs on top, whole, again and statement by statement, with its done row.
+  // crm_emails: a contact's outreach threads (headers only) for whoever sees the contact (Pipeline view sees a prospect's),
+  // never a customer's to someone without Clients view, never contacts not asked for, nothing for the inactive; the
+  // caller still can't read outreach_threads directly without Outreach. list_views: your own only, also for the
+  // SuperAdmin, user_id and created_at stay. proposals: Pipeline view reads, edit writes; created_by stays; touch().
+  await as(null);
+  const run = async () => db.exec(migration24).then((r) => ({ error: null, done: r.at(-1)?.rows?.[0]?.done ?? null }),
+    async (e) => { await db.exec('rollback').catch(() => {}); return { error: e.message, done: null }; });
+  const first = await run();
+  const second = await run();
+  const splitErrors = await runSplit(db, migration24, { continueOnError: true });
+  if (first.error) { check('138. 0024 runs', false, first); return null; }
+  const res = {};
+  const box = (await one("insert into outreach_mailboxes (name, addresses) values ('Example box', array['box@assetstackai.com']) returning id")).id;
+  const prospect = (await one("insert into clients (name, lifecycle) values ('Example Prospect Co', 'lead') returning id")).id;
+  const customer = (await one("insert into clients (name, lifecycle) values ('Example Customer Co', 'customer') returning id")).id;
+  const pc = (await one("insert into client_contacts (client_id, name, email) values ($1, 'Pat Prospect', ' Pat@Prospect.example.com ') returning id", [prospect])).id;
+  const cc = (await one("insert into client_contacts (client_id, name, email) values ($1, 'Cam Customer', 'cam@customer.example.com') returning id", [customer])).id;
+  const other = (await one("insert into client_contacts (client_id, name, email) values ($1, 'Oli Other', 'oli@prospect.example.com') returning id", [prospect])).id;
+  for (const [t, email, subj] of [['t1', 'pat@prospect.example.com', 'Hello Pat'], ['t2', 'cam@customer.example.com', 'Hello Cam'], ['t3', 'oli@prospect.example.com', 'Hello Oli']]) {
+    await db.query("insert into outreach_threads (mailbox_id, thread_id, sender, prospect_email, subject, first_at, first_day, reply_at, reply_day) values ($1, $2, 'box@assetstackai.com', $3, $4, '2026-11-01T00:00:00Z', '2026-11-01', case when $2 = 't1' then '2026-11-02T00:00:00Z'::timestamptz end, case when $2 = 't1' then '2026-11-02'::date end)", [box, t, email, subj]);
+  }
+  const emails = async (who, ids) => { await as(who); const x = (await db.query('select contact_id, subject, reply_at is not null as replied from crm_emails($1)', [ids])).rows; await as(null); return x.map((e) => `${e.contact_id === pc ? 'pat' : e.contact_id === cc ? 'cam' : 'oli'}:${e.subject}:${e.replied}`).sort(); };
+  // Hello: Pipeline view only (no Clients, no Outreach) for this phase; restored at the end.
+  const helloAccess = await rows('select module, level from module_access where user_id = $1', [hello]);
+  await db.query('delete from module_access where user_id = $1', [hello]);
+  await db.query("insert into module_access (user_id, module, level) values ($1, 'pipeline', 'view'), ($1, 'clients', 'none'), ($1, 'outreach', 'none')", [hello]);
+  const levels = async (who) => { await as(who); const x = await one("select public.can_view('clients') as c, public.can_view('pipeline') as p, public.can_view('outreach') as o"); await as(null); return x; };
+  res.helloLevels = await levels(hello);
+  res.alice = await emails(alice, [pc, cc]);
+  res.hello = await emails(hello, [pc, cc]);
+  await as(hello);
+  res.helloThreadsDirect = (await one('select count(*)::int as n from outreach_threads')).n;
+  await as(null);
+  res.carol = await emails(carol, [pc, cc, other]);
+  res.none = await emails(alice, []);
+  // list_views
+  await as(alice);
+  const v = (await one("insert into list_views (list, name, config) values ('deals', 'My hot deals', '{\"view\":\"mine\",\"q\":\"council\"}') returning id, user_id")).id;
+  res.badList = (await error("insert into list_views (list, name) values ('invoices', 'x')")) !== null;
+  res.blankName = (await error("insert into list_views (list, name) values ('deals', '  ')")) !== null;
+  res.forOther = (await error("insert into list_views (user_id, list, name) values ($1, 'deals', 'Sneaky')", [david])) !== null;
+  await db.query("update list_views set user_id = $2, created_at = '2020-01-01', name = 'Renamed' where id = $1", [v, david]);
+  res.kept = await one('select user_id = $2 as mine, created_at > \'2021-01-01\' as fresh, name from list_views where id = $1', [v, alice]);
+  await as(david);
+  res.davidSees = (await one('select count(*)::int as n from list_views')).n;
+  res.davidChanges = await affected("update list_views set name = 'Mine now' where id = $1", [v]);
+  await as(null);
+  // proposals
+  const deal = (await one("insert into deals (name, stage) values ('Example Proposal Deal', 'Demos') returning id")).id;
+  await as(alice);
+  const pr = (await one("insert into proposals (deal_id, client_id, number, title, items) values ($1, $2, 'P-2026-001', 'Example proposal', '[{\"desc\":\"Licence\",\"qty\":1,\"unit\":12000}]') returning id, created_by", [deal, prospect]));
+  res.createdBy = pr.created_by === alice;
+  res.badStatus = (await error("update proposals set status = 'won' where id = $1", [pr.id])) !== null;
+  res.badItems = (await error("update proposals set items = '{}' where id = $1", [pr.id])) !== null;
+  await db.query("update proposals set status = 'sent', created_by = $2 where id = $1", [pr.id, david]);
+  res.afterSend = await one('select status, created_by = $2 as kept, updated_at > created_at as touched from proposals where id = $1', [pr.id, alice]);
+  await as(hello);
+  res.helloReads = (await one('select count(*)::int as n from proposals')).n;
+  res.helloWrites = await affected("update proposals set title = 'x' where id = $1", [pr.id]);
+  res.helloInserts = (await error("insert into proposals (title) values ('x')")) !== null;
+  await as(carol);
+  res.carolReads = (await one('select count(*)::int as n from proposals')).n;
+  await as(null);
+  await db.query('delete from deals where id = $1', [deal]);
+  res.dealGone = await one('select deal_id is null as unlinked from proposals where id = $1', [pr.id]);
+  const pubs = (await rows("select tablename from pg_publication_tables where pubname = 'supabase_realtime' and tablename in ('list_views', 'proposals') order by 1")).map((x) => x.tablename);
+  await db.query('delete from module_access where user_id = $1', [hello]);
+  for (const a of helloAccess) await db.query('insert into module_access (user_id, module, level) values ($1, $2, $3)', [hello, a.module, a.level]);
+  await db.exec('delete from proposals; delete from list_views');
+  await db.query('delete from client_contacts where id = any($1)', [[pc, cc, other]]);
+  await db.query('delete from outreach_threads where mailbox_id = $1', [box]);
+  await db.query('delete from outreach_mailboxes where id = $1', [box]);
+  await db.query('delete from clients where id = any($1)', [[prospect, customer]]);
+
+  check('138. 0024: emails with a contact for whoever sees the contact; list views private; proposals follow Pipeline access',
+    first.error === null && second.error === null && !splitErrors.length && first.done === 'Cortex 0024 applied'
+      && stable({ ...res, helloLevels: undefined }) === stable({
+        alice: ['cam:Hello Cam:false', 'pat:Hello Pat:true'], hello: ['pat:Hello Pat:true'], helloThreadsDirect: 0,
+        carol: [], none: [], badList: true, blankName: true, forOther: true, kept: { mine: true, fresh: true, name: 'Renamed' },
+        davidSees: 0, davidChanges: 0, createdBy: true, badStatus: true, badItems: true,
+        afterSend: { status: 'sent', kept: true, touched: true }, helloReads: 1, helloWrites: 0, helloInserts: true,
+        carolReads: 0, dealGone: { unlinked: true },
+      }) && stable(res.helloLevels) === stable({ c: false, p: true, o: false }) && stable(pubs) === stable(['list_views', 'proposals']),
+    { res, pubs, splitErrors, second });
+  return ctx;
+}
+
 // An unexpected exception (e.g. a policy now raising where a check expected 0 rows) is a failure too.
 try {
   const ctx = await main();
@@ -6981,7 +7080,8 @@ try {
   const ctx21 = ctx20 && await phase21(ctx20);
   const ctx22 = ctx21 && await phase22(ctx21);
   const ctx23 = ctx22 && await phase23(ctx22);
-  if (ctx23) await syncWriteCheck(ctx23);
+  const ctx24 = ctx23 && await phase24(ctx23);
+  if (ctx24) await syncWriteCheck(ctx24);
   if (ctx6) await editorRunCheck();
 } catch (e) {
   check('the run finished without an unexpected error', false, e.message);

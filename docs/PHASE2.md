@@ -1707,3 +1707,38 @@ name), `autoMap` gives it back to the name.
 - The prompts are the same for both; only the status and the provider's error type are logged, never a prompt or reply.
 - Email text sent for triage and drafts goes to Moonshot AI's API under Kimi's terms instead of Anthropic's.
 
+
+## 46. 0024: emails on records
+
+- **What**: a deal's, company's and contact's page has **Emails**: the outreach threads (0010, the team's connected
+  mailboxes) with its contacts, matched by the contact's address (a deal: its own contacts and its company's). Each shows
+  our subject, who sent it and to whom, how many emails we sent, the last date and Replied / Bounced / Auto-reply /
+  No reply yet. As 0010: headers only, never message text. No change to the google function or Google permissions.
+- **Rule** (one rule set): `crm_emails(p_contacts uuid[])` in 0024 (security definer: staff, and only contacts whose
+  company the caller sees, `crm_view_company()`; at most 200, newest first) ⇄ `emailsForContacts()` in
+  `src/lib/crmEmails.js` (demo mode). So a Pipeline viewer sees a deal's emails without Outreach access; Outreach's own
+  tables keep their policies. Read on demand (`useStore().crm.emails(ids)`), never in synced state.
+- **Before 0024** the function is missing and the section is hidden.
+
+## 47. 0024: saved list views and remembered lists
+
+- **Saved views**: on Contacts, Companies and the Pipeline's table, **Save view** keeps the shown tab, search, filters,
+  sort and columns under a name; it becomes a tab after the built-in ones. Changing a saved view shows **Update view**
+  and **Save as new**; the bin deletes it. At most 20 per list. `list_views` (0024) is private to its person, enforced
+  twice: RLS `user_id = auth.uid()` (admins too) ⇄ the store's `addView` / `updateView` / `removeView` act only on
+  `state.me`'s (`src/lib/listViews.js`). Hidden before 0024.
+- **Remembered on this device** (no migration): where each list was left and the ⌘K bar's recent records now survive a
+  reload, through the store's `readPref()` / `writePref()` (localStorage `cortex:pref:…`; screens never touch it).
+
+## 48. 0024: proposals
+
+- **What**: a deal's page has **Proposals**. **New proposal** makes a draft (`newProposal()`: P-YYYY-NNN, today, valid
+  30 days, standard terms, one line at the deal's amount). The editor has title, number, dates, introduction, line
+  items (ex GST), GST on/off and terms; **Print / PDF** prints it on the invoice's A4 sheet (Prepared for, items,
+  totals, terms, an acceptance block).
+- **Status**: Mark sent / Accepted / Declined / Back to draft (`statusChange()`). Mark sent moves an open deal to
+  Proposal sent and makes its amount the proposal's ex-GST subtotal. Accepted offers **Won** (Closed won → Make client
+  as usual); nothing else happens by itself.
+- **Access**: `proposals` (0024) follows Pipeline: view reads, edit writes (`can_view('pipeline')` /
+  `can_edit('pipeline')` ⇄ the store's `editing('pipeline')`). Deleting a deal keeps its proposals (deal link cleared).
+  Hidden before 0024.

@@ -178,6 +178,11 @@ select option { color: #111; }
   .tax-invoice .ti-gst-note { margin: 2mm 0 0; text-align: right; font-weight: 600; }
   .tax-invoice .ti-pay { margin-top: 10mm; padding-top: 4mm; border-top: .75pt solid #000; break-inside: avoid; }
   .tax-invoice .ti-pay .ti-meta { grid-template-columns: max-content auto; justify-content: start; }
+  /* A proposal (src/components/crm/Proposals.jsx) prints the same way: its title, intro, terms and acceptance. */
+  .tax-invoice .ti-heading { margin-top: 9mm; font-size: 14pt; font-weight: 800; }
+  .tax-invoice .ti-block { margin-top: 4mm; white-space: pre-line; overflow-wrap: anywhere; }
+  .tax-invoice .ti-sign { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8mm; margin-top: 12mm; }
+  .tax-invoice .ti-sign div { border-top: .75pt solid #000; padding-top: 1.5mm; font-weight: 600; }
 }
 
 /* Waiting on you rows (src/components/work/WaitingTasks.jsx): on one line when their card is wide enough, by its own width

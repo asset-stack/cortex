@@ -711,6 +711,7 @@ export function createSeed() {
   rulesDemo(state);
   closeDatesDemo(state);
   stageTimesDemo(state);
+  crmMoreDemo(state);
   return state;
 }
 
@@ -850,6 +851,65 @@ function stageTimesDemo(data) {
       lostReason: stage === 'Closed lost' ? 'Budget moved to next year' : '', createdAt: ago(made), stageAt: ago(closed), closedAt: ago(closed), lostFrom,
     });
   });
+}
+
+// 0024 (§46–§48) in the demo, once: David's two saved views, a sent proposal on Harbour Construction and a draft on
+// Northside Diocese, and two more outreach threads with deal contacts (Riverbend's Riley, Southcliff's Morgan) so deals'
+// Emails show something (Coastal Rail's Casey already has one of David's by hand).
+function crmMoreDemo(data) {
+  data.listViews ??= [];
+  data.proposals ??= [];
+  if (data.crmMoreSeeded) return;
+  data.crmMoreSeeded = true;
+  const ago = (n) => new Date(Date.now() - n * 86400000).toISOString();
+  const day = (n) => ago(n).slice(0, 10);
+  const year = day(0).slice(0, 4);
+  if (data.users?.some((u) => u.id === 'david')) {
+    data.listViews.push(
+      { id: id('lv'), user: 'david', list: 'deals', name: 'Biggest open', position: 0, createdAt: ago(3),
+        config: { view: 'open', q: '', filters: {}, sort: { id: 'amount', dir: 'desc' }, columns: ['amount', 'close', 'company', 'instage', 'owner', 'stage'] } },
+      { id: id('lv'), user: 'david', list: 'contacts', name: 'Open deals', position: 0, createdAt: ago(2),
+        config: { view: 'all', q: '', filters: { lead: 'Open deal' }, sort: { id: '', dir: 'asc' }, columns: [] } },
+    );
+  }
+  const deal = (name) => (data.deals || []).find((d) => d.name === name && !d.clientId);
+  const harbour = deal('Harbour Construction');
+  const northside = deal('Northside Diocese');
+  const terms = 'Prices are in Australian dollars. This proposal is valid for 30 days from its date. Annual subscriptions are invoiced in advance; services are invoiced on completion of each stage. Payment terms are 14 days.';
+  if (harbour) {
+    data.proposals.push({
+      id: id('pr'), dealId: harbour.id, clientId: harbour.companyId || '', number: `P-${year}-001`, title: 'AssetStack for Harbour Construction',
+      status: 'sent', issuedOn: day(9), validUntil: day(-21),
+      intro: 'Thanks for the walkthrough of the yard and fleet. This covers the register for plant and site assets, condition inspections from the field app, and the first year of capital planning.',
+      terms, gst: true, createdBy: 'david', sentAt: ago(9), decidedAt: '', createdAt: ago(10),
+      items: [
+        { id: id('li'), desc: 'AssetStack platform: annual subscription (up to 25 users)', qty: 1, unit: 120000 },
+        { id: id('li'), desc: 'Asset register set-up and data load', qty: 1, unit: 45000 },
+        { id: id('li'), desc: 'Field inspection training (half-day sessions)', qty: 5, unit: 5000 },
+      ],
+    });
+  }
+  if (northside) {
+    data.proposals.push({
+      id: id('pr'), dealId: northside.id, clientId: northside.companyId || '', number: `P-${year}-002`, title: 'AssetStack for Northside Diocese',
+      status: 'draft', issuedOn: day(0), validUntil: day(-30), intro: '', terms, gst: true, createdBy: 'david', sentAt: '', decidedAt: '', createdAt: ago(1),
+      items: [{ id: id('li'), desc: 'AssetStack platform: annual subscription', qty: 1, unit: 110000 }],
+    });
+  }
+  const josh = (data.mailboxes || []).find((m) => m.name === 'Josh');
+  if (josh && Array.isArray(data.outreachThreads)) {
+    [['riley.shaw@example.com', 'Riley Shaw', 'Riverbend’s treatment plant renewals', 12, 10],
+      ['morgan.hale@example.com', 'Morgan Hale', 'Southcliff’s road network condition', 20, 0]].forEach(([email, name, subject, back, reply]) => {
+      const threadId = `thr-crm-${email.split('@')[0]}`;
+      if (data.outreachThreads.some((t) => t.threadId === threadId)) return;
+      data.outreachThreads.push({
+        id: `gt-${threadId}`, mailbox: josh.id, threadId, sender: josh.addresses?.[0] || 'josh@example.com', prospectEmail: email, prospectName: name,
+        recipients: 1, subject, firstAt: ago(back), firstDay: day(back), lastSentAt: ago(reply ? back : back - 7), sentCount: reply ? 1 : 2,
+        replyAt: reply ? ago(reply) : '', replyDay: reply ? day(reply) : '', replyMessageId: reply ? `${threadId}-r` : '', autoAt: '', autoDay: '',
+        bounceAt: '', bounceDay: '', replyKind: '', organisation: '', contactRole: '', tier: '', sheetReplyStatus: '',
+      });
+    });
+  }
 }
 
 const COLLECTIONS = ['moduleAccess', 'todos', 'routines', 'payments', 'bankStatements', 'expenses', 'subscriptions', 'timeEntries', 'tools',
@@ -993,5 +1053,6 @@ export function migrate(data) {
   rulesDemo(data);
   closeDatesDemo(data);
   stageTimesDemo(data);
+  crmMoreDemo(data);
   return data;
 }

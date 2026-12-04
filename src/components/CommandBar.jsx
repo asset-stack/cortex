@@ -1,13 +1,13 @@
 // The ⌘K bar (docs/PHASE2.md §32): search everything the viewer can see (pages, boards, tasks, companies, contacts,
 // deals) and add a task in plain words (src/lib/quickAdd.js). Opens with ⌘K / Ctrl+K, "/" or "c"; "g" then a letter goes
-// to a page; "?" lists the keys. Empty, it lists the records you opened last (§39: in memory only, gone on reload).
+// to a page; "?" lists the keys. Empty, it lists the records you opened last (§39; kept on this device since §47).
 // Everything it does goes through the store's own actions and rules.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowRight, Briefcase, Building, CheckSquare, Contact, CornerDownLeft, FileText, LayoutGrid, Plus, Search,
 } from 'lucide-react';
-import { useStore } from '@/data/store';
+import { readPref, useStore, writePref } from '@/data/store';
 import { useAccess } from '@/lib/access';
 import { boardHref, boardTitle, personalBoard } from '@/lib/boards';
 import { dueKey } from '@/lib/work';
@@ -32,14 +32,18 @@ const PAGES = [
 const typing = (el) => el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 const LIMIT = 6;
 
-// Records opened while Cortex stays open, newest first: [{ kind, id }].
+// Records opened last on this device, newest first: [{ kind, id }] (records since deleted or hidden are skipped).
 const RECORD = /^#\/(contacts|companies|pipeline)\/([^/?]+)/;
-let RECENT = [];
+let RECENT = (() => {
+  const kept = readPref('recent', []);
+  return Array.isArray(kept) ? kept.filter((x) => x && typeof x.kind === 'string' && typeof x.id === 'string').slice(0, 8) : [];
+})();
 const noteRecent = () => {
   const m = RECORD.exec(window.location.hash);
   if (!m) return;
   const id = decodeURIComponent(m[2]);
   RECENT = [{ kind: m[1], id }, ...RECENT.filter((x) => !(x.kind === m[1] && x.id === id))].slice(0, 8);
+  writePref('recent', RECENT);
 };
 
 /** Opens the ⌘K bar from anywhere (the sidebar's Search button). */

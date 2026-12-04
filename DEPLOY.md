@@ -123,6 +123,11 @@ address). Check with `select function_url <> '' from private.cron_settings;` (tr
 Check with `select count(*) from information_schema.columns where table_name = 'deals' and column_name = 'stage_at';`,
 which gives 1. Existing deals take their last change as their start, so their days in stage count from that.
 
+**Emails on records, saved views, proposals** (`docs/PHASE2.md` §46–§48): run `0024_crm_more.sql` (any time; the release
+works without it, hides what needs it, and admins see a notice naming it until it has run). Check with
+`select to_regclass('public.proposals'), to_regclass('public.list_views');` (both named) or the `done` row. No function
+redeploy and no Google change.
+
 Once 0018 has run, the SuperAdmin's Cortex links every existing deal to its company and outreach contact by
 itself. `0019_crm_backfill.sql` is optional: it does the same in SQL and adds the trigger that gives Closed won on a
 prospect its contract to-do (`docs/PHASE2.md` §31). Check it with

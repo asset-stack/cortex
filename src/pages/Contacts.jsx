@@ -10,7 +10,7 @@ import {
   AssocPicker, AssocRow, InlineSelect, LeadStatusPill, LifecyclePill, Monogram, OwnerCell, Panel, PanelAction, Property, QuickAction, RecordCard,
   RecordLayout,
 } from '@/components/crm/Record';
-import { Links, NextSteps, Timeline } from '@/components/crm/Profile';
+import { Emails, Links, NextSteps, Timeline } from '@/components/crm/Profile';
 import {
   LEAD_STATUSES, LIFECYCLES, allContacts, canAddCompany, canEditCompany, dealOrg, dealsOfContact, findCompany, findContact, lastActivity,
   lifecycleOf,
@@ -231,6 +231,7 @@ function ContactRecord({ id }) {
         ))}
       </div>
       <div className="mt-5 flex flex-col gap-7 rounded-[24px] glass glass-rim p-5">
+        {tab === 'activity' && <Emails target={{ contactId: person.id }} />}
         {company ? (
           <>
             {tab === 'activity' && <><Timeline target={{ clientId: company.id }} /><Links target={{ clientId: company.id }} /></>}

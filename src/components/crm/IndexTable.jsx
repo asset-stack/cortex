@@ -1,30 +1,60 @@
 // A HubSpot-style index (docs/PHASE2.md §31): view tabs, search, filters, a table with sortable columns you can show
 // and hide, row selection with bulk actions, and pages of 50. Used by Contacts, Companies and the Pipeline's table.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Columns3, Download, PanelRight, SlidersHorizontal } from 'lucide-react';
+import { ArrowDown, ArrowUp, Bookmark, ChevronLeft, ChevronRight, Columns3, Download, PanelRight, SlidersHorizontal, Trash2 } from 'lucide-react';
 import Peek from '@/components/crm/Peek';
 import { Popover, SearchField } from '@/components/ui';
 import { search, sortRows } from '@/lib/companies';
+import { readPref, useStore, writePref } from '@/data/store';
+import { LISTS, VIEW_NAME_MAX, VIEWS_PER_LIST, cleanConfig, sameConfig, viewsOf } from '@/lib/listViews';
 import { toCsv } from '@/lib/csv';
 import { localYmd } from '@/lib/format';
 import { cn } from '@/lib/cn';
 
 const PAGE = 50;
 
-// Each list's view tab, search, filters, sort and columns while Cortex stays open (`memory` names the list), so going
-// into a record and back finds it as it was. Not kept across reloads.
+// Each list's view tab, search, filters, sort and columns (`memory` names the list), so going into a record and back,
+// or reloading, finds it as it was (§47: kept on this device through the store's readPref / writePref). Columns are a
+// Set on screen and an array when kept.
 const MEMORY = new Map();
+const recall = (memory) => {
+  if (!memory) return {};
+  if (!MEMORY.has(memory)) {
+    const kept = readPref(`list:${memory}`, {});
+    MEMORY.set(memory, kept && typeof kept === 'object' ? kept : {});
+  }
+  return MEMORY.get(memory);
+};
 function useRemembered(memory, key, initial) {
   const [value, setValue] = useState(() => {
-    const saved = memory && MEMORY.get(memory);
-    return saved && key in saved ? saved[key] : (typeof initial === 'function' ? initial() : initial);
+    const saved = recall(memory);
+    if (saved && key in saved) return key === 'columns' ? new Set(saved[key]) : saved[key];
+    return typeof initial === 'function' ? initial() : initial;
   });
   const set = (v) => setValue((old) => {
     const next = typeof v === 'function' ? v(old) : v;
-    if (memory) MEMORY.set(memory, { ...MEMORY.get(memory), [key]: next });
+    if (memory) {
+      const kept = { ...recall(memory), [key]: next instanceof Set ? [...next] : next };
+      MEMORY.set(memory, kept);
+      writePref(`list:${memory}`, kept);
+    }
     return next;
   });
   return [value, set];
+}
+
+/** Save the shown list as a named view, or rename one (§47). */
+function SaveView({ anchor, open, onClose, onSave, initial = '' }) {
+  const [name, setName] = useState(initial);
+  useEffect(() => { if (open) setName(initial); }, [open, initial]);
+  return (
+    <Popover anchor={anchor} open={open} onClose={onClose} width={260} align="right">
+      <form className="p-3" onSubmit={(e) => { e.preventDefault(); if (name.trim()) onSave(name); }}>
+        <input className="field" autoFocus value={name} maxLength={VIEW_NAME_MAX} onChange={(e) => setName(e.target.value)} placeholder="View name" aria-label="View name" />
+        <button type="submit" disabled={!name.trim()} className="mt-2 h-9 w-full rounded-full btn-primary text-[13px] font-semibold disabled:opacity-50">Save</button>
+      </form>
+    </Popover>
+  );
 }
 
 /** Download `rows` as a CSV file named `<noun>-<today>.csv`, one column per shown column (its `text`, else `get`). */
@@ -54,6 +84,16 @@ export default function IndexTable({ rows, columns, views = [], filters = [], te
   const [sort, setSort] = useRemembered(memory, 'sort', { id: '', dir: 'asc' });
   const [shown, setShown] = useRemembered(memory, 'columns', () => new Set(columns.filter((c) => !c.hidden).map((c) => c.id)));
   const [showFilters, setShowFilters] = useRemembered(memory, 'showFilters', false);
+  const [savedId, setSavedId] = useRemembered(memory, 'saved', ''); // the saved view last applied (§47)
+  const { state, actions, missing } = useStore();
+  const canSave = LISTS.includes(memory) && !missing.includes('list_views');
+  const saved = canSave ? viewsOf(state, memory) : [];
+  const active = saved.find((v) => v.id === savedId);
+  const defaults = () => new Set(columns.filter((c) => !c.hidden).map((c) => c.id));
+  const current = { view, q, filters: chosen, sort, columns: [...shown] };
+  const changed = active && !sameConfig(active.config, current);
+  const [saveAnchor, setSaveAnchor] = useState(null);
+  const [saveOpen, setSaveOpen] = useState(false);
   const [selected, setSelected] = useState(() => new Set());
   const [page, setPage] = useState(0);
   const [colAnchor, setColAnchor] = useState(null);
@@ -81,6 +121,29 @@ export default function IndexTable({ rows, columns, views = [], filters = [], te
   const reset = () => { setPage(0); setSelected(new Set()); };
   const toggleSort = (id) => setSort((s) => (s.id !== id ? { id, dir: 'asc' } : s.dir === 'asc' ? { id, dir: 'desc' } : { id: '', dir: 'asc' }));
   const activeFilters = Object.values(chosen).filter(Boolean).length;
+  const apply = (v) => {
+    const c = cleanConfig(v.config);
+    const known = new Set(columns.map((x) => x.id));
+    const cols = c.columns.filter((id) => known.has(id));
+    setView(views.some((x) => x.id === c.view) ? c.view : views[0]?.id || '');
+    setQ(c.q);
+    setChosen(Object.fromEntries(Object.entries(c.filters).filter(([id]) => filters.some((f) => f.id === id))));
+    setSort(columns.some((x) => x.id === c.sort.id) ? c.sort : { id: '', dir: 'asc' });
+    setShown(cols.length ? new Set(cols) : defaults());
+    setSavedId(v.id);
+    if (Object.keys(c.filters).length) setShowFilters(true);
+    reset();
+  };
+  const saveNew = (name) => {
+    const id = actions.addView(memory, name, current);
+    if (id) setSavedId(id);
+    setSaveOpen(false);
+  };
+  const removeActive = () => {
+    if (!active || !window.confirm(`Delete the view "${active.name}"?`)) return;
+    actions.removeView(active.id);
+    setSavedId('');
+  };
 
   // Keys (§40), when nothing is being typed and no dialog is open: j / k move the highlighted row, Enter opens it,
   // Space or p previews it (with `peek`), x selects it (with `bulk`).
@@ -116,12 +179,21 @@ export default function IndexTable({ rows, columns, views = [], filters = [], te
 
   return (
     <div>
-      {views.length > 1 && (
+      {(views.length > 1 || saved.length > 0) && (
         <div role="tablist" aria-label="Views" className="flex flex-wrap gap-1 border-b border-white/15">
-          {views.map((v) => (
-            <button key={v.id} type="button" role="tab" aria-selected={v.id === view} onClick={() => { setView(v.id); reset(); }}
-              className={cn('-mb-px rounded-t-xl border-b-2 px-3.5 py-2 text-[13.5px] font-semibold', v.id === view ? 'border-white text-white' : 'border-transparent dim hover:text-white')}>
-              {v.label}<span className="ml-1.5 dimmer tnum">{(v.filter ? rows.filter(v.filter) : rows).length}</span>
+          {views.map((v) => {
+            const on = !active && v.id === view;
+            return (
+              <button key={v.id} type="button" role="tab" aria-selected={on} onClick={() => { setView(v.id); setSavedId(''); reset(); }}
+                className={cn('-mb-px rounded-t-xl border-b-2 px-3.5 py-2 text-[13.5px] font-semibold', on ? 'border-white text-white' : 'border-transparent dim hover:text-white')}>
+                {v.label}<span className="ml-1.5 dimmer tnum">{(v.filter ? rows.filter(v.filter) : rows).length}</span>
+              </button>
+            );
+          })}
+          {saved.map((v) => (
+            <button key={v.id} type="button" role="tab" aria-selected={v.id === savedId} onClick={() => apply(v)}
+              className={cn('-mb-px inline-flex items-center gap-1.5 rounded-t-xl border-b-2 px-3.5 py-2 text-[13.5px] font-semibold', v.id === savedId ? 'border-white text-white' : 'border-transparent dim hover:text-white')}>
+              <Bookmark className="h-3.5 w-3.5" aria-hidden="true" />{v.name}
             </button>
           ))}
         </div>
@@ -142,6 +214,27 @@ export default function IndexTable({ rows, columns, views = [], filters = [], te
           className="inline-flex h-10 items-center gap-1.5 rounded-full chip px-4 text-[13px] font-semibold disabled:opacity-50">
           <Download className="h-4 w-4" aria-hidden="true" />Export
         </button>
+        {canSave && (
+          <>
+            {changed && (
+              <button type="button" onClick={() => actions.updateView(active.id, { config: current })}
+                className="inline-flex h-10 items-center rounded-full chip-on px-4 text-[13px] font-semibold">Update view</button>
+            )}
+            {(!active || changed) && saved.length < VIEWS_PER_LIST && (
+              <button type="button" ref={setSaveAnchor} onClick={() => setSaveOpen((o) => !o)} aria-expanded={saveOpen}
+                className="inline-flex h-10 items-center gap-1.5 rounded-full chip px-4 text-[13px] font-semibold">
+                <Bookmark className="h-4 w-4" aria-hidden="true" />{active ? 'Save as new' : 'Save view'}
+              </button>
+            )}
+            {active && (
+              <button type="button" onClick={removeActive} aria-label={`Delete view ${active.name}`}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-full chip">
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
+            <SaveView anchor={saveAnchor} open={saveOpen} onClose={() => setSaveOpen(false)} onSave={saveNew} />
+          </>
+        )}
         <Popover anchor={colAnchor} open={colsOpen} onClose={() => setColsOpen(false)} width={230} align="right">
           <div className="p-2">
             <div className="px-2 pb-1 text-[12px] dimmer">Columns</div>

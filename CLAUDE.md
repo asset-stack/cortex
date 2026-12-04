@@ -16,7 +16,7 @@ setup steps are in `DEPLOY.md`.
 - Keep demo mode working. Without `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` the app runs on localStorage
   and seed data, and CI builds it that way (no env vars), so the build must never require them.
 - Supabase schema changes go in a new numbered file in `supabase/migrations/` (`0003_….sql`, …). **Never edit a
-  migration that has been applied** (`0001`–`0013` and `0015`–`0022` are live in production; `0014` was skipped:
+  migration that has been applied** (`0001`–`0013` and `0015`–`0022` are live in production, `0023`–`0024` waiting to run; `0014` was skipped:
   0016 drops what it adds, so never run it there): fix forward in the next file (`0018_….sql`). A migration must never mention `module_level` unless it redefines it
   (`scripts/test-sync.mjs` reads the staff defaults from the newest file that does). Every table
   keeps row-level security on with policies that require `is_staff()` (directly or through `is_admin()` /
@@ -92,6 +92,12 @@ setup steps are in `DEPLOY.md`.
   run only inside the store action that sets them off, as the person making the change (`runRules`: boards they can edit,
   no repeat of an open task), never in the background and never from a task a rule made. Rule logic lives in
   `src/lib/rules.js`.
+- **0024 (`docs/PHASE2.md` §46–§48)**: a record's **Emails** come from `crm_emails()` ⇄ `emailsForContacts()`
+  (`src/lib/crmEmails.js`; headers of outreach threads only, whoever sees the contact's company), read through
+  `useStore().crm`, never synced. **Saved views** (`list_views`) are private like My list (`user_id = auth.uid()` ⇄
+  `addView` / `updateView` / `removeView` on `state.me`'s, `src/lib/listViews.js`); where a list was left and recent
+  records are kept by the store's `readPref` / `writePref`. **Proposals** (`proposals`) follow Pipeline access; rules in
+  `src/lib/proposals.js` (Mark sent moves an open deal to Proposal sent at the ex-GST subtotal).
 - **My list (0017, `docs/PHASE2.md` §27)**: `my_list` / `state.myList` is each person's own list at the top of their
   Dashboard, never linked to a task, day or deal. Private, enforced twice with the same rule: RLS lets only its owner
   read or write a line (`user_id = auth.uid()`, admins and the SuperAdmin too) ⇄ the store's `addListItem` /
