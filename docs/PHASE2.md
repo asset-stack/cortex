@@ -1647,3 +1647,11 @@ won deal stays won.
   editable in place) instead of a table that only had room for names.
 - **Keys** (desktop, nothing typed, no dialog open): j / k move a highlighted row, Enter opens it, Space or p previews it,
   x selects it. Listed under ? in the ⌘K bar.
+
+## 41. Pipeline reports (no migration)
+
+Pipeline › Reports (`pipelineReport()` in `src/lib/companies.js`), for the deals the Lead and Owner filters leave: win
+rate (won ÷ closed), average won deal, open and weighted pipeline; the funnel (deals that reached each open stage, won
+included, lost left out since where a deal was lost isn't kept, and the share that went on from the stage before); and
+open, weighted, won and win rate by owner and by lead. From deals as they are now: no history by month until deals keep
+when they changed stage.

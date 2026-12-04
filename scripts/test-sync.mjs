@@ -3261,6 +3261,30 @@ await check('automation rules (§35): matching, filled names, owners, due days, 
   assert.equal(r.describeRule(rules[0], { boardName: 'Demos' }), 'When a deal reaches Demos: “Prepare demo for {deal}” on Demos for its owner, due in 2 days, High');
 });
 
+await check('pipelineReport (§41): totals, win rate, funnel reached counts, by owner and by lead', async () => {
+  const { pipelineReport } = await import('../src/lib/companies.js');
+  const r = pipelineReport([
+    { id: 'a', stage: 'Opportunities', value: 100, contact: 'u1', source: 'lyco' },
+    { id: 'b', stage: 'Demos', value: 200, contact: 'u1', source: 'assetstack' },
+    { id: 'c', stage: 'Closed won', value: 300, contact: 'u2', source: 'lyco' },
+    { id: 'd', stage: 'Closed lost', value: 50, contact: 'u2' },
+    { id: 'e', stage: 'Closed won', value: 100, contact: 'u1' },
+  ]);
+  assert.equal(r.open, 2); assert.equal(r.won, 2); assert.equal(r.lost, 1);
+  assert.equal(r.openValue, 300); assert.equal(r.wonValue, 400); assert.equal(r.avgWon, 200);
+  assert.ok(Math.abs(r.winRate - 2 / 3) < 1e-9);
+  assert.ok(Math.abs(r.weighted - (100 * 0.1 + 200 * 0.6)) < 1e-9);
+  assert.deepEqual(r.funnel.map((f) => f.reached), [4, 3, 3, 3, 2]);
+  assert.deepEqual(r.funnel.map((f) => f.count), [1, 0, 0, 1, 0]);
+  const u1 = r.owners.find((o) => o.key === 'u1');
+  assert.deepEqual([u1.open, u1.openValue, u1.won, u1.wonValue, u1.lost], [2, 300, 1, 100, 0]);
+  assert.equal(r.owners[0].key, 'u1');
+  const none = r.leads.find((l) => l.key === '');
+  assert.deepEqual([none.won, none.lost], [1, 1]);
+  const empty = pipelineReport([]);
+  assert.equal(empty.winRate, null); assert.equal(empty.avgWon, null);
+});
+
 await check('forecast (§37): open deals by close month — overdue, this month on, later, none; won and lost left out', async () => {
   const { forecast } = await import('../src/lib/companies.js');
   const b = forecast([

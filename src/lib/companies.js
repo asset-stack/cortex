@@ -2,7 +2,7 @@
 // contacts, or at no company yet) and Deals linked to a company and its contacts. Who may read and write them mirrors
 // 0018's policies. Pure, with relative imports, so scripts/test-sync.mjs runs it in Node.
 import { canEdit, canView } from './access.js';
-import { ALL_STAGES, LOST, STAGE_PROBABILITY, WON, dealStage } from '../data/boards.js';
+import { ALL_STAGES, DEAL_STAGES, LOST, STAGE_PROBABILITY, WON, dealStage, leadOf } from '../data/boards.js';
 
 // A company's lifecycle stage, in order (HubSpot's, cut to what AssetStack uses). Prospects are leads and opportunities.
 export const LIFECYCLES = {
@@ -195,4 +195,43 @@ export function duplicateGroups(companies) {
   list.forEach((c) => { const r = find(c.id); groups.set(r, [...(groups.get(r) || []), c]); });
   return [...groups.values()].filter((g) => g.length > 1)
     .map((g) => g.sort((a, b) => Number(isProspect(a)) - Number(isProspect(b)) || String(a.name).localeCompare(String(b.name))));
+}
+
+// ── Reports (docs/PHASE2.md §41): the pipeline at a glance, from the deals as they are now ──
+
+const sum = (list, f) => list.reduce((s, x) => s + (Number(f(x)) || 0), 0);
+/**
+ * `deals` → { open, won, lost, openValue, weighted, wonValue, winRate (won / closed, null when none closed), avgWon (null
+ * when none won), funnel: [{ stage, count, reached }] (open stages; reached = deals at or past it, won included, lost
+ * left out since where they were lost isn't kept), owners / leads: [{ key, open, openValue, weighted, won, wonValue,
+ * lost }] sorted by open value }. A deal's lead is its own (`leadOf`), '' when not set.
+ */
+export function pipelineReport(deals = []) {
+  const stageOf = (d) => dealStage(d);
+  const open = deals.filter((d) => ![WON, LOST].includes(stageOf(d)));
+  const won = deals.filter((d) => stageOf(d) === WON);
+  const lost = deals.filter((d) => stageOf(d) === LOST);
+  const value = (d) => d.value;
+  const at = (d) => (stageOf(d) === WON ? DEAL_STAGES.length : DEAL_STAGES.indexOf(stageOf(d)));
+  const group = (keyOf) => {
+    const m = new Map();
+    deals.forEach((d) => { const k = keyOf(d) || ''; if (!m.has(k)) m.set(k, []); m.get(k).push(d); });
+    return [...m].map(([key, list]) => {
+      const o = list.filter((d) => ![WON, LOST].includes(stageOf(d)));
+      const w = list.filter((d) => stageOf(d) === WON);
+      return { key, open: o.length, openValue: sum(o, value), weighted: sum(o, weighted), won: w.length, wonValue: sum(w, value), lost: list.filter((d) => stageOf(d) === LOST).length };
+    }).sort((a, b) => b.openValue - a.openValue || b.wonValue - a.wonValue || String(a.key).localeCompare(String(b.key)));
+  };
+  return {
+    open: open.length, won: won.length, lost: lost.length,
+    openValue: sum(open, value), weighted: sum(open, weighted), wonValue: sum(won, value),
+    winRate: won.length + lost.length ? won.length / (won.length + lost.length) : null,
+    avgWon: won.length ? sum(won, value) / won.length : null,
+    funnel: DEAL_STAGES.map((stage, i) => ({
+      stage, count: open.filter((d) => stageOf(d) === stage).length, value: sum(open.filter((d) => stageOf(d) === stage), value),
+      reached: deals.filter((d) => stageOf(d) !== LOST && at(d) >= i).length,
+    })),
+    owners: group((d) => d.contact),
+    leads: group((d) => leadOf(d)),
+  };
 }

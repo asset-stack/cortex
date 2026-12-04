@@ -2,7 +2,7 @@
 // and weighted amount) through Closed won and Closed lost, or a table; a deal's record at #/pipeline/<id>, with its
 // company and contacts. Closed won makes the deal's company a customer (Pipeline and Clients edit, as Make client did).
 import { useCallback, useMemo, useState } from 'react';
-import { BarChart3, Building2, CalendarDays, Columns3, List, StickyNote, Trash2, Trophy, XCircle } from 'lucide-react';
+import { BarChart3, Building2, PieChart, CalendarDays, Columns3, List, StickyNote, Trash2, Trophy, XCircle } from 'lucide-react';
 import { useStore, useUsers } from '@/data/store';
 import { ALL_STAGES, DEAL_PRIORITIES, DEAL_STAGES, LEADS, LOST, STAGE_PROBABILITY, WON, dealStage, leadOf } from '@/data/boards';
 import { useAccess } from '@/lib/access';
@@ -18,7 +18,7 @@ import {
 } from '@/components/crm/Record';
 import { Links, NextSteps, Timeline } from '@/components/crm/Profile';
 import {
-  LIFECYCLES, allContacts, canEditCompany, companyIdOf, dealOrg, findCompany, findContact, forecast, isOpen, lifecycleOf, weighted,
+  LIFECYCLES, allContacts, canEditCompany, companyIdOf, dealOrg, findCompany, findContact, forecast, isOpen, lifecycleOf, pipelineReport, weighted,
 } from '@/lib/companies';
 import { cn } from '@/lib/cn';
 
@@ -181,11 +181,11 @@ function PipelineIndex() {
         { value: compactMoney(sum(won)), label: `Won (${won.length})`, tint: '#f59e0b' },
       ]} />
       <div className="mt-6 flex flex-wrap items-center gap-2">
-        <Segmented label="Layout" value={view} onChange={(v) => { LAYOUT.view = v; setView(v); }} options={[{ id: 'board', label: 'Board', icon: Columns3 }, { id: 'table', label: 'Table', icon: List }, { id: 'forecast', label: 'Forecast', icon: BarChart3 }]} />
+        <Segmented label="Layout" value={view} onChange={(v) => { LAYOUT.view = v; setView(v); }} options={[{ id: 'board', label: 'Board', icon: Columns3 }, { id: 'table', label: 'Table', icon: List }, { id: 'forecast', label: 'Forecast', icon: BarChart3 }, { id: 'reports', label: 'Reports', icon: PieChart }]} />
         <Segmented label="Lead" options={LEAD_FILTER} value={lead} onChange={setLead} />
         <Segmented label="Owner" options={ownerOptions} value={owner} onChange={setOwner} />
       </div>
-      {view === 'forecast' ? <Forecast deals={shown} /> : view === 'table' ? (
+      {view === 'reports' ? <Reports deals={shown} /> : view === 'forecast' ? <Forecast deals={shown} /> : view === 'table' ? (
         <div className="mt-2">
           <IndexTable peek="deal" memory="deals" rows={shown} columns={columns} noun="deals" searchLabel="Search deals or companies"
             views={[{ id: 'all', label: 'All deals' }, { id: 'open', label: 'Open', filter: isOpen }, { id: 'won', label: 'Closed won', filter: (d) => dealStage(d) === WON }, { id: 'lost', label: 'Closed lost', filter: (d) => dealStage(d) === LOST }]}
@@ -241,6 +241,83 @@ function PipelineIndex() {
 
 // Open deals by the month they should close (§37): a bar per month (total, with the weighted part solid), then each
 // month's deals.
+const pct = (x) => (x == null ? '—' : `${Math.round(x * 100)}%`);
+
+/** Reports (§41): win rate and average won deal, the stage funnel, and the pipeline by owner and by lead, for the deals
+ *  the Lead and Owner filters above leave. */
+function Reports({ deals }) {
+  const users = useUsers();
+  const r = pipelineReport(deals);
+  const top = Math.max(1, ...r.funnel.map((f) => f.reached));
+  const table = (title, rows, nameOf) => (
+    <section className="glass rounded-[18px] p-5">
+      <h2 className="text-[15px] font-bold">{title}</h2>
+      <div className="-mx-2 mt-3 overflow-x-auto scroll-thin px-2">
+        <table className="w-full min-w-[520px] text-[13.5px]">
+          <thead><tr className="text-left text-[12px] uppercase tracking-wide dimmer">
+            <th className="py-2 pr-3 font-semibold">{title.replace('By ', '')}</th>
+            <th className="py-2 pr-3 text-right font-semibold">Open</th><th className="py-2 pr-3 text-right font-semibold">Open amount</th>
+            <th className="py-2 pr-3 text-right font-semibold">Weighted</th><th className="py-2 pr-3 text-right font-semibold">Won</th>
+            <th className="py-2 text-right font-semibold">Win rate</th>
+          </tr></thead>
+          <tbody>
+            {rows.map((o) => (
+              <tr key={o.key || 'none'} className="border-t rowline">
+                <td className="py-2.5 pr-3">{nameOf(o.key)}</td>
+                <td className="py-2.5 pr-3 text-right tnum">{o.open}</td>
+                <td className="py-2.5 pr-3 text-right font-bold tnum">{compactMoney(o.openValue)}</td>
+                <td className="py-2.5 pr-3 text-right tnum">{compactMoney(o.weighted)}</td>
+                <td className="py-2.5 pr-3 text-right tnum">{o.won ? `${o.won} · ${compactMoney(o.wonValue)}` : '0'}</td>
+                <td className="py-2.5 text-right tnum">{pct(o.won + o.lost ? o.won / (o.won + o.lost) : null)}</td>
+              </tr>
+            ))}
+            {!rows.length && <tr><td colSpan={6} className="py-6 text-center dimmer">No deals.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+  return (
+    <div className="mt-4 space-y-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {[
+          ['Win rate', pct(r.winRate), `${r.won} won · ${r.lost} lost`],
+          ['Average won deal', r.avgWon == null ? '—' : compactMoney(r.avgWon), `${compactMoney(r.wonValue)} won in all`],
+          ['Open pipeline', compactMoney(r.openValue), `${r.open} open deals`],
+          ['Weighted', compactMoney(r.weighted), r.openValue ? `${pct(r.weighted / r.openValue)} of open` : '—'],
+        ].map(([label, value, sub]) => (
+          <div key={label} className="glass rounded-[18px] p-4 md:p-5">
+            <div className="text-[12.5px] dim">{label}</div>
+            <div className="mt-2 text-[26px] font-bold leading-none tracking-[-0.03em] tnum">{value}</div>
+            <div className="mt-2 text-[12px] dimmer">{sub}</div>
+          </div>
+        ))}
+      </div>
+      <section className="glass rounded-[18px] p-5">
+        <h2 className="text-[15px] font-bold" title="Deals that reached each stage, won included; lost deals left out">Funnel</h2>
+        <ol className="mt-4 space-y-2.5">
+          {r.funnel.map((f, i) => (
+            <li key={f.stage} className="grid grid-cols-[110px_1fr] items-center gap-3 text-[13px] sm:grid-cols-[150px_1fr_150px]">
+              <span className="truncate dim">{f.stage}</span>
+              <span className="h-7 overflow-hidden rounded-lg bg-white/5">
+                <span className="flex h-full items-center rounded-lg bg-[var(--accent)] px-2 text-[12px] font-semibold tnum"
+                  style={{ width: `${Math.max(f.reached ? 8 : 0, (f.reached / top) * 100)}%` }}>{f.reached}</span>
+              </span>
+              <span className="col-start-2 text-[12px] dimmer sm:col-start-auto sm:text-right">
+                {f.count} here · {compactMoney(f.value)}{i > 0 && r.funnel[i - 1].reached ? ` · ${pct(f.reached / r.funnel[i - 1].reached)} on` : ''}
+              </span>
+            </li>
+          ))}
+        </ol>
+      </section>
+      <div className="grid gap-4 xl:grid-cols-2">
+        {table('By owner', r.owners, (k) => (k && users[k] ? <OwnerCell userId={k} /> : <span className="dimmer">No owner</span>))}
+        {table('By lead', r.leads, (k) => (k ? <span className="inline-flex items-center gap-2"><LeadIcon lead={k} />{LEADS[k].label}</span> : <span className="dimmer">Not set</span>))}
+      </div>
+    </div>
+  );
+}
+
 function Forecast({ deals }) {
   const { state } = useStore();
   const buckets = forecast(deals, localYmd());
