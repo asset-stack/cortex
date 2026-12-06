@@ -1745,3 +1745,13 @@ name), `autoMap` gives it back to the name.
 - **Access**: `proposals` (0024) follows Pipeline: view reads, edit writes (`can_view('pipeline')` /
   `can_edit('pipeline')` ⇄ the store's `editing('pipeline')`). Deleting a deal keeps its proposals (deal link cleared).
   Hidden before 0024.
+
+## 49. Proposal PDF and email (no migration)
+
+- **PDF**: a proposal's **PDF** downloads it (`src/lib/proposalPdf.js`, pdf-lib, loaded on demand). The PDF and the
+  printed copy both come from `proposalModel()` (`src/lib/proposals.js`); change proposal content there.
+- **Email** (admins): sends the proposal with its PDF from your own Gmail, through the `google` function's `send` route
+  that invoices use (gmail.send, already granted: no function change, no new Google permission). To is the deal's
+  contacts with an address (else its company's, `proposalContacts()`), the draft from `proposalEmail()`. Sending a draft
+  marks it Sent (the deal moves as Mark sent does), and the deal's timeline gets a note of who it went to. Staff never
+  send, as with invoices.

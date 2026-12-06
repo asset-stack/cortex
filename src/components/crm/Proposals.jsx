@@ -3,15 +3,18 @@
 // editing('pipeline') ⇄ 0024's policies). Marking one Sent moves its open deal to Proposal sent at the proposal's
 // ex-GST total (statusChange in src/lib/proposals.js).
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { Copy, FileText, Plus, Printer, Trash2, Trophy, X } from 'lucide-react';
+import { Copy, Download, FileText, Paperclip, Plus, Printer, Send, Trash2, Trophy, X } from 'lucide-react';
 import { useStore } from '@/data/store';
 import { useAccess } from '@/lib/access';
-import { ConfirmModal, Drawer } from '@/components/ui';
+import { ConfirmModal, Drawer, Modal } from '@/components/ui';
+import { Labelled, MODAL_FORM } from '@/pages/clients/shared';
+import { makeProposalPdf } from '@/integrations/google';
+import { isEmail } from '@/lib/taxInvoice';
 import { printCard } from '@/pages/clients/invoice';
-import { allContacts, findCompany } from '@/lib/companies';
+import { companyIdOf, findCompany } from '@/lib/companies';
 import { companyDeals } from '@/lib/crm';
-import { PROPOSAL_LIMITS, PROPOSAL_STATUS, proposalTotals, proposalsOf, proposalsOfCompany } from '@/lib/proposals';
-import { formatAbn, fullDate, money2, shortDate } from '@/lib/format';
+import { PROPOSAL_LIMITS, PROPOSAL_STATUS, proposalContacts, proposalEmail, proposalModel, proposalTotals, proposalsOf, proposalsOfCompany } from '@/lib/proposals';
+import { money2, shortDate } from '@/lib/format';
 import { cn } from '@/lib/cn';
 
 const str = (v) => String(v ?? '');
@@ -122,6 +125,23 @@ function ProposalEditor({ p, deal, editable, onWin, onRemoved, onOpen }) {
   const t = proposalTotals({ ...draft, items: draft.items.map((x) => ({ ...x, qty: x.qty === '' ? 1 : x.qty })) });
   const status = (s) => { if (save()) actions.setProposalStatus(p.id, s); };
   const print = () => { if (editable) save(); printCard(ref.current); };
+  const access = useAccess();
+  const [emailing, setEmailing] = useState(false);
+  const [pdfError, setPdfError] = useState('');
+  const input = { p: { ...draft, items: draft.items.map((x) => ({ ...x, qty: x.qty === '' ? 1 : x.qty })) }, deal,
+    company: findCompany(state, p.clientId || companyIdOf(deal)), contacts: proposalContacts(state, deal), org: state.org || {} };
+  const download = async () => {
+    if (editable) save();
+    setPdfError('');
+    const pdf = await makeProposalPdf(input);
+    if (!pdf.ok) { setPdfError(pdf.error); return; }
+    const href = URL.createObjectURL(new Blob([pdf.bytes], { type: 'application/pdf' }));
+    const a = Object.assign(document.createElement('a'), { href, download: pdf.filename });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(href), 60_000);
+  };
   const won = Boolean(deal.clientId);
   const field = 'field';
 
@@ -133,8 +153,15 @@ function ProposalEditor({ p, deal, editable, onWin, onRemoved, onOpen }) {
           <span className="text-[12.5px] dim">
             {[p.sentAt && `Sent ${shortDate(p.sentAt.slice(0, 10))}`, p.decidedAt && `${PROPOSAL_STATUS[p.status]?.label} ${shortDate(p.decidedAt.slice(0, 10))}`].filter(Boolean).join(' · ')}
           </span>
-          <button type="button" onClick={print} className={cn(BTN, 'ml-auto')}><Printer className="h-3.5 w-3.5" aria-hidden="true" />Print / PDF</button>
+          <span className="ml-auto flex flex-wrap gap-2">
+            <button type="button" onClick={print} className={BTN}><Printer className="h-3.5 w-3.5" aria-hidden="true" />Print</button>
+            <button type="button" onClick={download} className={BTN}><Download className="h-3.5 w-3.5" aria-hidden="true" />PDF</button>
+            {access.isAdmin && (
+              <button type="button" onClick={() => { if (save()) setEmailing(true); }} className={BTN}><Send className="h-3.5 w-3.5" aria-hidden="true" />Email</button>
+            )}
+          </span>
         </div>
+        {pdfError && <p role="alert" className="text-[12.5px] text-rose-200">{pdfError}</p>}
         {editable && (
           <div className="flex flex-wrap gap-2">
             {p.status === 'draft' && <button type="button" onClick={() => status('sent')} className="btn-primary inline-flex h-9 items-center rounded-full px-4 text-[13px] font-semibold">Mark sent</button>}
@@ -227,63 +254,61 @@ function ProposalEditor({ p, deal, editable, onWin, onRemoved, onOpen }) {
           </div>
         )}
       </div>
-      <PrintedProposal p={draft} deal={deal} org={state.org || {}} company={findCompany(state, p.clientId || deal.companyId)} state={state} />
+      <PrintedProposal m={proposalModel(input)} />
+      {emailing && <SendProposal p={p} input={input} onClose={() => setEmailing(false)} />}
       <ConfirmModal open={confirm} onClose={() => setConfirm(false)} title={`Delete ${p.number || 'this proposal'}?`}
         onConfirm={() => { latest.current = () => true; actions.removeProposal(p.id); setConfirm(false); onRemoved(); }} />
     </div>
   );
 }
 
-/** The printed copy: hidden on screen, shown only by its own Print / PDF (html.printing-invoice, as an invoice). */
-function PrintedProposal({ p, deal, org, company, state }) {
-  const t = proposalTotals({ ...p, items: p.items.map((x) => ({ ...x, qty: x.qty === '' ? 1 : x.qty })) });
-  const people = allContacts(state).filter((c) => (deal.contactIds || []).includes(c.id)).map((c) => c.name).filter(Boolean);
-  const supplier = str(org.businessName) || 'AssetStack';
-  const meta = [['Proposal', p.number], ['Date', p.issuedOn && fullDate(p.issuedOn)], ['Valid until', p.validUntil && fullDate(p.validUntil)]].filter(([, v]) => v);
+/** The printed copy: hidden on screen, shown only by its own Print (html.printing-invoice, as an invoice). From
+ *  proposalModel(), as the PDF is. */
+function PrintedProposal({ m }) {
   return (
     <div className="tax-invoice hidden">
       <header className="ti-row">
-        <h1>{p.status === 'draft' ? 'Draft proposal' : 'Proposal'}</h1>
+        <h1>{m.title}</h1>
         <div className="ti-supplier">
-          <div className="ti-name">{supplier}</div>
-          {str(org.abn) && <div>ABN {formatAbn(org.abn)}</div>}
-          {str(org.address) && <div className="ti-pre">{org.address}</div>}
-          {[str(org.email), str(org.phone)].filter(Boolean).length > 0 && <div>{[str(org.email), str(org.phone)].filter(Boolean).join(' · ')}</div>}
+          <div className="ti-name">{m.supplier.name}</div>
+          {m.supplier.abn && <div>{m.supplier.abn}</div>}
+          {m.supplier.address && <div className="ti-pre">{m.supplier.address}</div>}
+          {m.supplier.contact && <div>{m.supplier.contact}</div>}
         </div>
       </header>
       <section className="ti-row ti-parties">
         <div>
           <h2>Prepared for</h2>
-          <div className="ti-name">{company?.name || deal.name}</div>
-          {people.length > 0 && <div>Attn: {people.join(', ')}</div>}
+          <div className="ti-name">{m.preparedFor.name}</div>
+          {m.preparedFor.attn && <div>{m.preparedFor.attn}</div>}
         </div>
         <dl className="ti-meta">
-          {meta.map(([k, v]) => <Fragment key={k}><dt>{k}</dt><dd>{v}</dd></Fragment>)}
+          {m.meta.map(([k, v]) => <Fragment key={k}><dt>{k}</dt><dd>{v}</dd></Fragment>)}
         </dl>
       </section>
-      {p.title && <div className="ti-heading">{p.title}</div>}
-      {p.intro && <p className="ti-block">{p.intro}</p>}
+      {m.heading && <div className="ti-heading">{m.heading}</div>}
+      {m.intro && <p className="ti-block">{m.intro}</p>}
       <table className="ti-lines">
         <thead>
           <tr><th>Description</th><th className="num">Qty</th><th className="num">Unit price (ex GST)</th><th className="num">Amount (ex GST)</th></tr>
         </thead>
         <tbody>
-          {t.lines.map((l) => (
-            <tr key={l.id}><td className="ti-pre">{l.desc}</td><td className="num">{l.qty}</td><td className="num">{money2(Number(l.unit) || 0)}</td><td className="num">{money2(l.amount)}</td></tr>
+          {m.lines.map((l, i) => (
+            <tr key={i}><td className="ti-pre">{l.desc}</td><td className="num">{l.qty}</td><td className="num">{l.unit}</td><td className="num">{l.amount}</td></tr>
           ))}
         </tbody>
       </table>
       <table className="ti-totals">
         <tbody>
-          <tr><th>Subtotal (ex GST)</th><td className="num">{money2(t.subtotal)}</td></tr>
-          {p.gst !== false && <tr><th>GST</th><td className="num">{money2(t.gst)}</td></tr>}
-          <tr className="ti-total"><th>{p.gst !== false ? 'Total (inc GST)' : 'Total'}</th><td className="num">{money2(t.total)}</td></tr>
+          {m.totals.map(([k, v], i) => (
+            <tr key={k} className={i === m.totals.length - 1 ? 'ti-total' : undefined}><th>{k}</th><td className="num">{v}</td></tr>
+          ))}
         </tbody>
       </table>
-      {p.terms && (
+      {m.terms && (
         <section className="ti-pay">
           <h2>Terms</h2>
-          <p className="ti-block" style={{ marginTop: 0 }}>{p.terms}</p>
+          <p className="ti-block" style={{ marginTop: 0 }}>{m.terms}</p>
         </section>
       )}
       <section className="ti-pay">
@@ -291,5 +316,69 @@ function PrintedProposal({ p, deal, org, company, state }) {
         <div className="ti-sign"><div>Name</div><div>Signature</div><div>Date</div></div>
       </section>
     </div>
+  );
+}
+
+const SEND_BTN = 'inline-flex h-10 items-center gap-2 rounded-full px-4 font-semibold disabled:cursor-not-allowed disabled:opacity-50';
+const MAX_TO = 10; // the google function's limit
+
+/** Admins: the email a proposal goes out with, its PDF attached, from your own Gmail (§49). Mounted while open; it
+ *  can't be closed mid-send (the proposal would be emailed twice). */
+function SendProposal({ p, input, onClose }) {
+  const { state, actions, google } = useStore();
+  const [form, setForm] = useState(() => {
+    const sender = state.users.find((u) => u.id === state.me) || {};
+    const d = proposalEmail({ p, model: proposalModel(input), contacts: input.contacts, sender });
+    return { to: d.to.join(', '), subject: d.subject, text: d.text };
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const all = [...new Set(form.to.split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean))];
+  const to = all.filter(isEmail);
+  const bad = all.filter((x) => !isEmail(x));
+  const hint = bad.length ? `Not an email address: ${bad.join(', ')}` : to.length > MAX_TO ? `Send to ${MAX_TO} addresses at most`
+    : !to.length ? 'Add a contact to the deal, or type an address' : '';
+  const canSend = google.connected && !hint && Boolean(form.subject.trim()) && !busy;
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const send = async () => {
+    setBusy(true);
+    setError('');
+    const res = await actions.emailProposal(p.id, { to, subject: form.subject.trim(), text: form.text });
+    if (res.ok) { onClose(); return; }
+    setError(res.error || 'Couldn’t send the proposal.');
+    setBusy(false);
+  };
+  return (
+    <Modal open onClose={onClose} closable={!busy} title={`Email ${p.number || 'proposal'}`} width={520}>
+      <div className={MODAL_FORM}>
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <span className="text-[12px] dimmer">From</span>
+          {google.connected
+            ? <span className="truncate font-semibold">{google.email}</span>
+            : <a href="#/settings?tab=business" className="self-start text-amber-200 underline underline-offset-2 hover:text-white">Connect Google in Settings</a>}
+        </div>
+        <Labelled label="To">
+          <input className={cn('field', hint && '!border-amber-300')} type="text" inputMode="email" autoComplete="off" value={form.to} onChange={set('to')} aria-invalid={hint ? true : undefined} />
+          {hint && <span className="text-[12px] text-amber-200">{hint}</span>}
+        </Labelled>
+        <Labelled label="Subject">
+          <input className={cn('field', !form.subject.trim() && '!border-amber-300')} autoComplete="off" value={form.subject} onChange={set('subject')} />
+        </Labelled>
+        <Labelled label="Message">
+          <textarea className="field resize-none !rounded-[18px]" rows={8} value={form.text} onChange={set('text')} />
+        </Labelled>
+        <div className="flex min-w-0 items-center gap-1.5 text-[12.5px] dim">
+          <Paperclip className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span className="truncate">{proposalModel(input).filename}</span>
+        </div>
+        {p.status === 'draft' && <p className="text-[12.5px] dim">Sending marks it Sent and moves the deal to Proposal sent.</p>}
+        {error && <div role="alert" className="text-[12.5px] text-rose-200">{error}</div>}
+        <div className="mt-1 flex justify-end">
+          <button type="button" onClick={send} disabled={!canSend} className={cn(SEND_BTN, 'btn-primary')}>
+            <Send className="h-4 w-4" aria-hidden="true" />{busy ? 'Sending…' : 'Send'}
+          </button>
+        </div>
+      </div>
+    </Modal>
   );
 }

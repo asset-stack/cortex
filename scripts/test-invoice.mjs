@@ -8,7 +8,9 @@ import { PDFArray, PDFDocument, StandardFonts, decodePDFRawStream } from 'pdf-li
 import { fullDate, invoiceTotals, money2 } from '../src/lib/format.js';
 import { billingContacts, invoiceEmail, isEmail, taxInvoiceModel } from '../src/lib/taxInvoice.js';
 import { CONTRACT_DEFAULTS, contractName, contractReplacements, newContractDetails, termEnd } from '../src/lib/contract.js';
-import { cleanRecipients, createContractDoc, googleConnectUrl, sendGoogleEmail, sendInvoiceEmail, toBase64 } from '../src/integrations/google.js';
+import { cleanRecipients, createContractDoc, googleConnectUrl, makeProposalPdf, sendGoogleEmail, sendInvoiceEmail, sendProposalEmail, toBase64 } from '../src/integrations/google.js';
+import { proposalPdf } from '../src/lib/proposalPdf.js';
+import { proposalContacts, proposalEmail, proposalModel } from '../src/lib/proposals.js';
 import { invoicePdf, winAnsi } from '../src/lib/invoicePdf.js';
 
 let failures = 0;
@@ -543,6 +545,67 @@ await check('makeInvoicePdf / sendInvoiceEmail: a chunk that will not load asks 
   const ok = await makeInvoicePdf({ client: client(), invoice: invoice(), org: ORG });
   assert.equal(ok.ok, true);
   assert.equal(Buffer.from(ok.bytes).subarray(0, 5).toString('latin1'), '%PDF-');
+});
+
+// ── Proposals (§48, §49) ──
+const proposalInput = (over = {}) => ({
+  p: { number: 'P-2026-004', title: 'AssetStack for Example Water', status: 'sent', issuedOn: '2026-12-06', validUntil: '2027-01-05', gst: true,
+    intro: 'Thanks for the walkthrough.', terms: 'Valid for 30 days.', items: [{ id: 'a', desc: 'Platform subscription', qty: 1, unit: 100000 }, { id: 'b', desc: 'Training', qty: 2, unit: 2500.5 }], ...over },
+  deal: { name: 'Example Water' }, company: { name: 'Example Water' }, contacts: [{ name: 'Pat Doe', email: 'Pat@Example.com' }, { name: 'Lee', email: '' }], org: ORG,
+});
+
+await check('proposalModel: what the printed copy and the PDF show; the email to the deal’s contacts', () => {
+  const m = proposalModel(proposalInput());
+  assert.equal(m.title, 'Proposal');
+  assert.equal(proposalModel(proposalInput({ status: 'draft' })).title, 'Draft proposal');
+  assert.equal(m.preparedFor.attn, 'Attn: Pat Doe, Lee');
+  assert.deepEqual(m.meta, [['Proposal', 'P-2026-004'], ['Date', fullDate('2026-12-06')], ['Valid until', fullDate('2027-01-05')]]);
+  assert.deepEqual(m.lines.map((l) => [l.desc, l.qty, l.unit, l.amount]), [['Platform subscription', '1', money2(100000), money2(100000)], ['Training', '2', money2(2500.5), money2(5001)]]);
+  assert.deepEqual(m.totals, [['Subtotal (ex GST)', money2(105001)], ['GST', money2(10500.1)], ['Total (inc GST)', money2(115501.1)]]);
+  assert.deepEqual(proposalModel(proposalInput({ gst: false })).totals.map(([k]) => k), ['Subtotal (ex GST)', 'Total']);
+  assert.equal(m.filename, 'Proposal P-2026-004 Example Water.pdf');
+  const e = proposalEmail({ p: proposalInput().p, model: m, contacts: proposalInput().contacts, sender: { name: 'Sam' } });
+  assert.deepEqual(e.to, ['pat@example.com']);
+  assert.equal(e.subject, `Proposal P-2026-004 from ${m.supplier.name}`);
+  assert.match(e.text, /^Hi Pat,/);
+  assert.ok(e.text.includes(m.total) && e.text.endsWith(`Sam\n${m.supplier.name}`));
+  const st = { clients: [{ id: 'c1', contacts: [{ id: 'k1', name: 'A' }, { id: 'k2', name: 'B' }] }], looseContacts: [{ id: 'k3', name: 'C' }] };
+  assert.deepEqual(proposalContacts(st, { contactIds: ['k3'], companyId: 'c1' }).map((c) => c.id), ['k3'], 'the deal’s own first');
+  assert.deepEqual(proposalContacts(st, { contactIds: [], companyId: 'c1' }).map((c) => c.id), ['k1', 'k2'], 'else its company’s');
+});
+
+await check('proposalPdf: an A4 PDF with everything in the model; many lines flow onto more pages with page numbers', async () => {
+  const m = proposalModel(proposalInput());
+  const bytes = await proposalPdf(proposalInput());
+  const doc = await PDFDocument.load(bytes, { updateMetadata: false });
+  assert.equal(doc.getPageCount(), 1);
+  assert.equal(doc.getTitle(), 'Proposal P-2026-004');
+  const drawn = new Set((await pageTexts(bytes))[0]);
+  for (const t of [m.title, m.supplier.name, 'PREPARED FOR', m.preparedFor.name, m.preparedFor.attn, ...m.meta.flat(), m.heading, m.intro,
+    ...m.lines.flatMap((l) => [l.desc, l.qty, l.unit, l.amount]), ...m.totals.flat(), 'TERMS', m.terms, 'ACCEPTANCE', 'Name', 'Signature', 'Date']) {
+    assert.ok(drawn.has(t), `drawn: ${t}`);
+  }
+  const many = proposalInput({ items: Array.from({ length: 60 }, (_, i) => ({ id: `i${i}`, desc: `Line ${i + 1}`, qty: 1, unit: 10 })) });
+  const pages = await pageTexts(await proposalPdf(many));
+  assert.ok(pages.length >= 2);
+  pages.forEach((pg, i) => { assert.ok(pg.includes('Description'), 'header on every page'); assert.ok(pg.includes(`Page ${i + 1} of ${pages.length}`)); });
+  assert.ok(pages.flat().includes('Line 60'));
+});
+
+await check('sendProposalEmail: the PDF attached through google/send; nothing sent without a recipient', async () => {
+  const invoke = fakeInvoke();
+  for (const to of [[], ['nope'], undefined]) assert.equal((await sendProposalEmail(invoke, { input: proposalInput(), to, subject: 's', text: 't' })).ok, false);
+  assert.equal(invoke.calls.length, 0);
+  const res = await sendProposalEmail(invoke, { input: proposalInput(), to: ['pat@example.com'], subject: ' Proposal ', text: 'Hi' });
+  assert.equal(res.ok, true);
+  const [call] = invoke.calls;
+  assert.equal(call.path, 'google/send');
+  assert.deepEqual([call.body.to, call.body.subject, call.body.text, call.body.attachment.filename, call.body.attachment.type],
+    [['pat@example.com'], 'Proposal', 'Hi', 'Proposal P-2026-004 Example Water.pdf', 'application/pdf']);
+  assert.equal(Buffer.from(call.body.attachment.content, 'base64').subarray(0, 5).toString('latin1'), '%PDF-');
+  const failed = await makeProposalPdf(proposalInput(), () => Promise.reject(new Error('chunk')));
+  assert.equal(failed.ok, false);
+  assert.match(failed.error, /Reload/);
 });
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed');

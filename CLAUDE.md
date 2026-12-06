@@ -97,7 +97,9 @@ setup steps are in `DEPLOY.md`.
   `useStore().crm`, never synced. **Saved views** (`list_views`) are private like My list (`user_id = auth.uid()` ⇄
   `addView` / `updateView` / `removeView` on `state.me`'s, `src/lib/listViews.js`); where a list was left and recent
   records are kept by the store's `readPref` / `writePref`. **Proposals** (`proposals`) follow Pipeline access; rules in
-  `src/lib/proposals.js` (Mark sent moves an open deal to Proposal sent at the ex-GST subtotal).
+  `src/lib/proposals.js` (Mark sent moves an open deal to Proposal sent at the ex-GST subtotal). The printed proposal and its
+  PDF (`src/lib/proposalPdf.js`, on demand) both come from `proposalModel()`; admins email it through the invoices' `send`
+  route (§49).
 - **My list (0017, `docs/PHASE2.md` §27)**: `my_list` / `state.myList` is each person's own list at the top of their
   Dashboard, never linked to a task, day or deal. Private, enforced twice with the same rule: RLS lets only its owner
   read or write a line (`user_id = auth.uid()`, admins and the SuperAdmin too) ⇄ the store's `addListItem` /

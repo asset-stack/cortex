@@ -3,6 +3,7 @@
 // the database with the secret key; no Google secret or token ever reaches the browser.
 // `invoke(path, body)` is the store's mode.invoke: → { ok: true, ...data } | { ok: false, error }.
 import { contractName, contractReplacements } from '../lib/contract.js';
+import { proposalModel } from '../lib/proposals.js';
 import { isEmail, taxInvoiceModel } from '../lib/taxInvoice.js';
 
 const str = (v) => String(v ?? '').trim();
@@ -68,6 +69,35 @@ export async function sendInvoiceEmail(invoke, { client, invoice, org = {}, to, 
   const { filename } = taxInvoiceModel({ client, invoice, org });
   return invoke('google/send', {
     to: recipients, subject: str(subject), text: String(text ?? ''), attachment: { filename, content, type: 'application/pdf' },
+  });
+}
+
+const loadProposalPdf = () => import('../lib/proposalPdf.js');
+
+/** A proposal's PDF bytes (Download PDF and Email, §49). → { ok: true, bytes, filename } | { ok: false, error } */
+export async function makeProposalPdf(input, load = loadProposalPdf) {
+  let proposalPdf;
+  try {
+    ({ proposalPdf } = await load());
+  } catch {
+    return { ok: false, error: RELOAD_ERROR };
+  }
+  try {
+    return { ok: true, bytes: await proposalPdf(input), filename: proposalModel(input).filename };
+  } catch {
+    return { ok: false, error: 'Could not make the PDF.' };
+  }
+}
+
+/** A proposal and its PDF, from your own Gmail (the route invoices use: admins, gmail.send, nothing new).
+ *  → { ok } | { ok: false, error } */
+export async function sendProposalEmail(invoke, { input, to, subject, text }, load = loadProposalPdf) {
+  const recipients = cleanRecipients(to);
+  if (!recipients.length) return { ok: false, error: 'Add a contact with an email address, or type one.' };
+  const pdf = await makeProposalPdf(input, load);
+  if (!pdf.ok) return pdf;
+  return invoke('google/send', {
+    to: recipients, subject: str(subject), text: String(text ?? ''), attachment: { filename: pdf.filename, content: toBase64(pdf.bytes), type: 'application/pdf' },
   });
 }
 

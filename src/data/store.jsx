@@ -7,7 +7,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { createSeed, demoMeetings, migrate } from './seed';
 import { ALL_STAGES, BOARD_SCHEMAS, DEAL_STAGES, WON, cleanDealPatch, hasDates, isDealTasks, isLead, leadOf, withPeople } from './boards';
 import { LIVE, supabase } from '@/data/backend/client';
-import { cleanProposalPatch, duplicateProposal, newProposal, statusChange } from '@/lib/proposals';
+import { cleanProposalPatch, duplicateProposal, newProposal, proposalContacts, statusChange } from '@/lib/proposals';
 import { LISTS, VIEWS_PER_LIST, cleanConfig, cleanViewName, viewsOf } from '@/lib/listViews';
 import { emailRow, emailsForContacts } from '@/lib/crmEmails';
 import { TABLES, assemble, columnsKey, diff, flatten, normalizeRow, stable } from '@/data/backend/schema';
@@ -34,7 +34,7 @@ import { cleanCalendarEvent } from '@/lib/calendar';
 import {
   emailFromRow, filterEmails, filterThreads, gmailBreakdown, gmailDaily, outreachBreakdown, outreachDaily, parseAddresses, threadFromRow,
 } from '@/lib/outreach';
-import { createContractDoc, googleConnectUrl, sendGoogleEmail, sendInvoiceEmail } from '@/integrations/google';
+import { createContractDoc, googleConnectUrl, sendGoogleEmail, sendInvoiceEmail, sendProposalEmail } from '@/integrations/google';
 
 const KEY = 'assetstack-ops:v1';
 // Who has had a day's routine to-dos made in this page load (`${me}|${day}`): My Work asks ensureTodos once per key.
@@ -1132,6 +1132,23 @@ function createActions(mutate, mode) {
       if (change.deal && deal) Object.assign(deal, change.deal);
       return true;
     }),
+    // Admins: email a proposal with its PDF from your own Gmail (§49, the route invoices use). A draft becomes Sent (its
+    // deal moves as Mark sent does) and the deal's timeline gets a note of who it went to.
+    // → Promise<{ ok: true } | { ok: false, error }>
+    emailProposal: async (id, { to = [], subject = '', text = '' } = {}) => {
+      const found = mode.read((s) => {
+        const p = (s.proposals || []).find((x) => x.id === id);
+        if (!isAdmin(s) || !p) return null;
+        const deal = s.deals.find((x) => x.id === p.dealId) || {};
+        return { p, deal, company: findCompany(s, p.clientId || companyIdOf(deal)), contacts: proposalContacts(s, deal), org: s.org || {} };
+      });
+      if (!found) return { ok: false, error: 'Only an admin can email a proposal.' };
+      const res = await sendProposalEmail(mode.invoke, { input: found, to, subject, text });
+      if (!res.ok) return res;
+      if (found.p.status === 'draft') actions.setProposalStatus(id, 'sent');
+      if (found.p.dealId) actions.addEntry({ kind: 'note', dealId: found.p.dealId, body: `Emailed proposal ${found.p.number} to ${to.join(', ')}.` });
+      return { ok: true };
+    },
     removeProposal: (id) => !absent('proposals') && editing('pipeline', (d) => {
       const before = (d.proposals || []).length;
       d.proposals = (d.proposals || []).filter((x) => x.id !== id);
@@ -1246,7 +1263,7 @@ function createActions(mutate, mode) {
       if (fields.companyId && !company) return false;
       if (!company && !crmReady()) return false;
       if (!canEditCompany(d, company)) return false;
-      const x = cleanPerson({ owner: d.me, ...fields, owner: userExists(d, fields.owner) ? fields.owner : d.me });
+      const x = cleanPerson({ ...fields, owner: userExists(d, fields.owner) ? fields.owner : d.me });
       if (!x.name && !x.email) return false;
       if (company) company.contacts.push(x);
       else (d.looseContacts ||= []).push(x);

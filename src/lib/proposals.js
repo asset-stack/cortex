@@ -1,5 +1,6 @@
 // Proposals (0024, docs/PHASE2.md §48): a deal's proposal, its numbers and its rules. Pipeline access, as deals
 // (0024's policies: view reads, edit writes ⇄ the store's editing('pipeline')).
+import { formatAbn, fullDate, money2 } from './format.js';
 
 export const PROPOSAL_STATUS = {
   draft: { label: 'Draft', tone: 'chip' },
@@ -121,3 +122,68 @@ export const proposalsOfCompany = (state, companyId, dealIds = []) => {
   return (state?.proposals || []).filter((p) => (companyId && p.clientId === companyId) || deals.has(p.dealId))
     .sort((a, b) => str(b.createdAt).localeCompare(str(a.createdAt)) || str(b.number).localeCompare(str(a.number)));
 };
+
+const trim = (v) => str(v).trim();
+
+/**
+ * What a proposal shows, for both the printed copy (PrintedProposal in src/components/crm/Proposals.jsx) and the PDF
+ * that is emailed (src/lib/proposalPdf.js), so the two never disagree. `contacts` are the deal's contacts.
+ */
+export function proposalModel({ p = {}, deal = {}, company = null, contacts = [], org = {} } = {}) {
+  const t = proposalTotals(p);
+  const gst = p.gst !== false;
+  const name = trim(company?.name) || trim(deal.name);
+  const people = contacts.map((c) => trim(c.name)).filter(Boolean);
+  const number = trim(p.number);
+  return {
+    title: p.status === 'draft' ? 'Draft proposal' : 'Proposal',
+    supplier: {
+      name: trim(org.businessName) || 'AssetStack',
+      abn: trim(org.abn) ? `ABN ${formatAbn(org.abn)}` : '',
+      address: trim(org.address),
+      contact: [trim(org.email), trim(org.phone)].filter(Boolean).join(' · '),
+    },
+    preparedFor: { name, attn: people.length ? `Attn: ${people.join(', ')}` : '' },
+    meta: [['Proposal', number], ['Date', p.issuedOn ? fullDate(p.issuedOn) : ''], ['Valid until', p.validUntil ? fullDate(p.validUntil) : '']]
+      .filter(([, v]) => v),
+    heading: trim(p.title),
+    intro: trim(p.intro),
+    lines: t.lines.map((l) => ({ desc: trim(l.desc), qty: String(l.qty === '' || l.qty == null ? 1 : l.qty), unit: money2(num(l.unit)), amount: money2(l.amount) })),
+    totals: [['Subtotal (ex GST)', money2(t.subtotal)], ...(gst ? [['GST', money2(t.gst)]] : []), [gst ? 'Total (inc GST)' : 'Total', money2(t.total)]],
+    total: money2(t.total),
+    terms: trim(p.terms),
+    filename: `${`Proposal ${number} ${name}`.normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^\w.\- ]+/g, ' ')
+      .replace(/\s+/g, ' ').trim().slice(0, 120) || 'Proposal'}.pdf`,
+  };
+}
+
+/** The email a proposal goes out with (an admin's own Gmail): to the deal's contacts with an address. */
+export function proposalEmail({ p = {}, model, contacts = [], sender = {} }) {
+  const to = [...new Set(contacts.map((c) => trim(c.email).toLowerCase()).filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)))];
+  const first = trim(contacts.find((c) => trim(c.email))?.name).split(/\s+/)[0];
+  const business = model.supplier.name;
+  const lines = [
+    `Hi ${first || 'there'},`,
+    '',
+    `Please find attached our proposal${model.heading ? `, ${model.heading},` : ''} for ${model.total}${p.validUntil ? `, valid until ${fullDate(p.validUntil)}` : ''}.`,
+    '',
+    'Happy to walk through it or answer any questions.',
+    '',
+    'Thanks,',
+    trim(sender.name) || business,
+    ...(trim(sender.name) ? [business] : []),
+  ];
+  return { to, subject: `Proposal ${trim(p.number)} from ${business}`.replace(/\s+/g, ' '), text: lines.join('\n') };
+}
+
+/** A deal's contacts, for a proposal's Attn line and its email (the deal's own, else its company's). */
+export function proposalContacts(state, deal = {}) {
+  const all = [
+    ...(state?.clients || []).flatMap((c) => (c.contacts || []).map((x) => ({ ...x, companyId: c.id }))),
+    ...(state?.looseContacts || []).map((x) => ({ ...x, companyId: '' })),
+  ]; // as allContacts() in companies.js, which this pure file can't import
+  const own = all.filter((c) => (deal.contactIds || []).includes(c.id));
+  if (own.length) return own;
+  const company = deal.clientId || deal.companyId;
+  return company ? all.filter((c) => c.companyId === company) : [];
+}
