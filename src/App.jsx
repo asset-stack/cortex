@@ -5,6 +5,7 @@ import { MODULES, useAccess } from '@/lib/access';
 import Sidebar, { MobileNav } from '@/components/layout/Sidebar';
 import ChatDock from '@/components/chat/ChatDock';
 import WorldClocks from '@/components/layout/WorldClocks';
+import Notifications from '@/components/layout/Notifications';
 import DatabaseNotice from '@/components/layout/DatabaseNotice';
 import BoardPage from '@/components/board/BoardPage';
 import TimesheetPrompt from '@/components/timesheet/TimesheetPrompt';
@@ -112,7 +113,10 @@ export default function App() {
           <main ref={scroller} className="flex-1 overflow-y-auto scroll-thin">
             <MobileNav route={route} sub={sub} />
             <div className="mx-auto max-w-[1240px] px-4 pb-32 pt-6 md:px-8 md:pt-9" style={dockH ? { paddingBottom: `max(8rem, ${dockH + 16}px)` } : undefined}>
-              <WorldClocks className="mb-4 md:mb-5" />
+              <div className="mb-4 flex items-center justify-end gap-2 md:mb-5">
+                <Notifications className="hidden !h-11 !w-11 md:grid" />
+                <WorldClocks className="min-w-0 flex-1 md:flex-none" />
+              </div>
               {access.isAdmin && <DatabaseNotice />}
               {access.role === 'staff' && <TimesheetPrompt />}
               <Page route={route} sub={sub} />

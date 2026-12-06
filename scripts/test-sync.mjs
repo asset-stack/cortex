@@ -4906,5 +4906,43 @@ await check('tags: cleaned (no #, trimmed, 30 characters, no repeats whatever th
   assert.deepEqual(tagsLib.allTags(st, { viewer: 'u1' }).map((t) => `${t.tag}:${t.total}`), ['Secret:1', 'Video:4', 'Web:1']);
 });
 
+const notif = await import('../src/lib/notifications.js');
+await check('notifications: handed to you, accepted, comments on yours (not ones that @name you), due today and overdue, only from boards you can see; unread since last opened', () => {
+  const now = Date.parse('2026-12-06T12:00:00Z');
+  const it = (id, values, extra = {}) => ({ id, name: id, values: { status: 'Not started', ...values }, done: false, updates: [], subtasks: [], ...extra });
+  const st = {
+    me: 'u1', users: [{ id: 'u1', name: 'Ann', role: 'staff', active: true }, { id: 'u2', name: 'Ben', role: 'admin', active: true }],
+    moduleAccess: [{ userId: 'u1', module: 'marketing', level: 'none' }],
+    boards: [
+      { id: 'p', module: 'projects', owner: '', groups: [{ id: 'g', items: [
+        it('handed', { people: ['u1'], assignedBy: 'u2', assignedAt: '2026-12-05T09:00:00Z' }),
+        it('accepted', { people: ['u2'], assignedBy: 'u1', assignedAt: '2026-12-01T09:00:00Z', acceptedAt: '2026-12-04T09:00:00Z' }),
+        it('old-accept', { people: ['u2'], assignedBy: 'u1', acceptedAt: '2026-10-01T09:00:00Z' }),
+        it('mine', { people: ['u1'], due: '2026-12-06' }, { updates: [
+          { id: 'up1', user: 'u2', text: 'Looks good', ts: '2026-12-06T08:00:00Z' },
+          { id: 'up2', user: 'u2', text: '@Ann please check', ts: '2026-12-06T09:00:00Z' },
+          { id: 'up3', user: 'u1', text: 'my own', ts: '2026-12-06T10:00:00Z' },
+          { id: 'up4', user: 'u2', text: 'old', ts: '2026-11-01T10:00:00Z' }] }),
+        it('late', { people: ['u1'], due: '2026-12-02' }),
+        it('late-done', { people: ['u1'], due: '2026-12-02' }, { done: true }),
+        it('later', { people: ['u1'], due: '2026-12-09' }),
+        it('theirs', { people: ['u2'], due: '2026-12-01' }),
+      ] }] },
+      { id: 'm', module: 'marketing', owner: '', groups: [{ id: 'g', items: [it('hidden', { people: ['u1'], due: '2026-12-01' })] }] },
+    ],
+  };
+  const list = notif.notificationsFor(st, 'u1', { mentions: [{ id: 'c1', user: 'u2', text: 'hi @Ann', ts: '2026-12-06T11:00:00Z', channel: 'general' }], today: '2026-12-06', todayTs: '2026-12-06T00:00:00Z', now });
+  assert.deepEqual(list.map((n) => `${n.kind}:${n.item?.id || n.channel}`), [
+    'mention:general', 'update:mine', 'overdue:late', 'due:mine', 'handed:handed', 'accepted:accepted',
+  ]);
+  assert.equal(list.find((n) => n.kind === 'handed').user, 'u2');
+  assert.equal(list.find((n) => n.kind === 'overdue').text, '2026-12-02');
+  assert.equal(notif.unreadCount(list, ''), 6);
+  assert.equal(notif.unreadCount(list, '2026-12-05T12:00:00Z'), 4, 'the mention, the comment, and today’s overdue and due are new');
+  assert.deepEqual(notif.notificationsFor(st, '', {}), []);
+  const many = { ...st, boards: [{ ...st.boards[0], groups: [{ id: 'g', items: ['a', 'b', 'c', 'd'].map((x) => it(x, { people: ['u1'], due: '2026-12-01' })) }] }] };
+  assert.deepEqual(notif.notificationsFor(many, 'u1', { today: '2026-12-06', todayTs: '2026-12-06T00:00:00Z', now }).map((n) => `${n.kind}:${n.text}`), ['overdue-many:4'], 'more than three overdue: one line');
+});
+
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed');
 process.exit(failures ? 1 : 0);

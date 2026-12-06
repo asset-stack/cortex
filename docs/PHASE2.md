@@ -1783,3 +1783,15 @@ name), `autoMap` gives it back to the name.
   (`cleanTags()`: no '#', no repeats whatever the case) and kept only on boards with a Tags column (team boards: not
   personal pages or Work in Progress). The Tags page lists only tasks on boards you can see (`canViewBoard`), so a tag
   never shows a board's tasks to someone who can't open it. An `@Name` still never changes anything (§17).
+
+## 53. Notifications (no migration)
+
+- **What**: a **bell** on every page (next to the clocks; in the phone header) with how many are new. Its list, newest
+  first: @mentions (chat and task updates), tasks handed to you that wait on you, tasks you handed over that were
+  accepted, updates on tasks you own (by others, last 14 days), and your tasks due today or overdue (more than three
+  overdue are one line, "12 tasks overdue", to the Dashboard). Each opens its task (or the chat). Opening the list
+  marks them read.
+- **Rules** (`src/lib/notifications.js`, `notificationsFor()`): worked out from state, nothing stored, only from boards
+  the person can see; mentions are Mentions' own `mentionsOf()`. Due and overdue count as new at the start of your day,
+  so they come back once a day while they last. "Read" is when you last opened the list, kept on this device by the
+  store's `readPref` / `writePref` (`notif-seen:<user id>`).

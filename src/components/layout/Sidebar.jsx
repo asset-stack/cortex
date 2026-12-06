@@ -16,6 +16,7 @@ import { hashParam } from '@/lib/router';
 import { cn } from '@/lib/cn';
 import Logo from '@/components/Logo';
 import { openCommandBar } from '@/components/CommandBar';
+import Notifications from '@/components/layout/Notifications';
 
 // Everything a page can link to, in nav order. `module` pages show only when the user can at least view that module
 // (src/lib/access.js); the former Admin board is part of Projects (shown as Operations §18–§28, Projects again §29).
@@ -320,6 +321,7 @@ export function MobileNav({ route: at, sub }) {
         </nav>
         <div className="flex shrink-0 items-center gap-1 dim">
           <button type="button" onClick={openCommandBar} aria-label="Search or add a task" className="grid h-9 w-9 place-items-center rounded-full chip"><Search className="h-4 w-4" /></button>
+          <Notifications />
           <SyncDot className="mx-1" />
           <ResetDemo />
           <AccountMenu showName={false} align="right" />
