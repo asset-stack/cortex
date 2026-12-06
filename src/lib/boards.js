@@ -40,7 +40,7 @@ export const MODULE_HOMES = {
  * `items`: the board's tasks; `deals`: state.deals.
  */
 export function usedColumns(schema, items, { deals = [], drawer = false } = {}) {
-  const used = (c, v) => Boolean(v) && (c.type !== 'deal' || deals.some((d) => d.id === v));
+  const used = (c, v) => (Array.isArray(v) ? v.length > 0 : Boolean(v)) && (c.type !== 'deal' || deals.some((d) => d.id === v));
   const shown = (schema?.columns || []).filter((c) => !c.sparse || (drawer && c.sparse !== 'board')
     || (items || []).some((it) => used(c, it.values?.[c.key])));
   const lead = shown.find((c) => c.lead)?.lead;

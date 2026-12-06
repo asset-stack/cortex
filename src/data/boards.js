@@ -23,6 +23,8 @@ const PRIORITY_COLUMN = { key: 'priority', label: 'Priority', type: 'label', opt
 // Which department a task belongs to (§20): Projects, Marketing, Outreach, Clients or Pipeline. Last on every team board
 // (a sparse Deal link may follow it).
 const DEPARTMENT = { key: 'department', label: 'Department', type: 'department', team: true };
+// Tags across departments (§52): team boards only, shown on a board once one of its tasks has one (the drawer always).
+const TAGS = { key: 'tags', label: 'Tags', type: 'tags', team: true, sparse: true };
 // The deal a task is for (§19, §22, §26): a task on Pipeline › Demos (last), and older next steps (first on Outreach's
 // boards, after Department on Projects' team boards).
 const DEAL = { key: 'deal', label: 'Deal', type: 'deal' };
@@ -39,6 +41,7 @@ export const BOARD_SCHEMAS = {
       { key: 'status', label: 'Status', type: 'status', options: STATUS },
       PRIORITY_COLUMN,
       { key: 'due', label: 'Due', type: 'date' },
+      TAGS,
       DEPARTMENT,
       // A deal's next steps live here (§22); personal pages don't have it. `sparse`: a table shows it only once a task on
       // the board has one (the drawer always does), so boards that don't use it stay as they were.
@@ -68,6 +71,7 @@ export const BOARD_SCHEMAS = {
       { key: 'location', label: 'Location', type: 'text', sparse: 'board', lead: ['due', 'location'] },
       { key: 'industry', label: 'Industry', type: 'text', sparse: 'board' },
       { key: 'rating', label: 'Rating', type: 'label', options: { Essential: '#e2445c', High: '#fdab3d', Medium: '#579bfc' }, sparse: 'board' },
+      TAGS,
       DEPARTMENT,
     ],
   },
@@ -83,6 +87,7 @@ export const BOARD_SCHEMAS = {
       { key: 'status', label: 'Status', type: 'status', options: STATUS },
       PRIORITY_COLUMN,
       { key: 'due', label: 'Due', type: 'date' },
+      TAGS,
       DEPARTMENT,
     ],
   },
@@ -96,6 +101,7 @@ export const BOARD_SCHEMAS = {
       { key: 'status', label: 'Status', type: 'status', options: STATUS },
       PRIORITY_COLUMN,
       { key: 'due', label: 'Due', type: 'date' },
+      TAGS,
       DEPARTMENT,
     ],
   },
@@ -128,6 +134,7 @@ const DEAL_TASKS = {
     { key: 'status', label: 'Status', type: 'status', options: STATUS },
     PRIORITY_COLUMN,
     { key: 'due', label: 'Due', type: 'date' },
+    TAGS,
     DEPARTMENT, // Pipeline unless picked (departmentOf(): its area)
     { ...DEAL, team: true },
   ],

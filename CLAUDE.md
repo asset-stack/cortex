@@ -103,6 +103,8 @@ setup steps are in `DEPLOY.md`.
 - **Task templates (0025, `docs/PHASE2.md` §51)**: `task_templates` / `state.templates` (everyone reads, admins write);
   From template adds each task through `applyTemplate` as the person using it, under the board's own rules. Ticking a
   Do-today to-do finishes its task (§50, `toggleTodo`), never the other way round. Rules in `src/lib/templates.js`.
+- **Tags (§52, no migration)**: `values.tags` on team-board tasks, cleaned by `boardValues()` (`cleanTags()`); the Tags
+  page (`#/tags/<tag>`) lists only tasks on boards the viewer can see (`allTags()` / `tasksWithTag()` in `src/lib/tags.js`).
 - **My list (0017, `docs/PHASE2.md` §27)**: `my_list` / `state.myList` is each person's own list at the top of their
   Dashboard, never linked to a task, day or deal. Private, enforced twice with the same rule: RLS lets only its owner
   read or write a line (`user_id = auth.uid()`, admins and the SuperAdmin too) ⇄ the store's `addListItem` /

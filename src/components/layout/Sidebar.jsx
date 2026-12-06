@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Building, Building2, CalendarDays, ChevronDown, Contact, FolderKanban, GitBranch, LayoutDashboard, Loader2, LogOut, Mail, Megaphone, PanelLeftClose,
-  PanelLeftOpen, Plus, RotateCcw, Search, Settings, Users,
+  PanelLeftOpen, Plus, RotateCcw, Search, Settings, Tag, Users,
 } from 'lucide-react';
 import { useStore, useUsers } from '@/data/store';
 import { Avatar, Modal, Popover } from '@/components/ui';
@@ -25,6 +25,7 @@ export const NAV = [
   // (src/lib/calendar.js, src/lib/work.js).
   { id: 'calendar', label: 'Calendar', icon: CalendarDays },
   { id: 'team', label: 'Team', icon: Users },
+  { id: 'tags', label: 'Tags', icon: Tag }, // §52: tags across departments; each task keeps its board's access
   { id: 'projects', label: MODULE_LABELS.projects, icon: FolderKanban, module: 'projects' },
   { id: 'marketing', label: MODULE_LABELS.marketing, icon: Megaphone, module: 'marketing' },
   { id: 'outreach', label: MODULE_LABELS.outreach, icon: Mail, badge: 'AI', module: 'outreach' },

@@ -713,6 +713,7 @@ export function createSeed() {
   stageTimesDemo(state);
   crmMoreDemo(state);
   templatesDemo(state);
+  tagsDemo(state);
   return state;
 }
 
@@ -913,6 +914,20 @@ function crmMoreDemo(data) {
   }
 }
 
+// §52 in the demo, once: tags on a few tasks across departments ("Video" on Marketing, Projects and Clients tasks).
+function tagsDemo(data) {
+  if (data.tagsSeeded) return;
+  data.tagsSeeded = true;
+  const want = {
+    'Team on site': ['Video'], 'Bridge project spotlight': ['Video', 'Case study'], 'New video from the Northside preview': ['Video'],
+    'Council case study section': ['Case study'], 'Hero copy refresh': ['Website'], 'Page speed audit': ['Website'], 'Golf Day content': ['Video', 'Golf Day'],
+    'Golf Day promotion': ['Golf Day'], 'Golf Day': ['Golf Day'],
+  };
+  (data.boards || []).filter((b) => !b.owner).forEach((b) => b.groups.forEach((g) => g.items.forEach((it) => {
+    if (want[it.name] && !(it.values?.tags || []).length) it.values = { ...it.values, tags: want[it.name] };
+  })));
+}
+
 // 0025 (§51) in the demo, once: three task templates.
 function templatesDemo(data) {
   data.templates ??= [];
@@ -1087,5 +1102,6 @@ export function migrate(data) {
   stageTimesDemo(data);
   crmMoreDemo(data);
   templatesDemo(data);
+  tagsDemo(data);
   return data;
 }

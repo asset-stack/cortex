@@ -5,6 +5,7 @@ import { DEPARTMENTS, MODULE_LABELS, departmentOf, findBoard, usedColumns } from
 import { alsoOf, isWaiting, taggable } from '@/lib/work';
 import { itemWord } from '@/data/boards';
 import useTaskDrag from './useTaskDrag';
+import TagsEditor from './TagsEditor';
 import { ClientPicker, ConfirmModal, DealPicker, InlineRename, LabelPicker, OwnerPicker, PeoplePicker, Popover } from '@/components/ui';
 import { shortDate } from '@/lib/format';
 import { cn } from '@/lib/cn';
@@ -189,7 +190,7 @@ export default function TableView({ boardId, schema, groups, onOpen, onAdd, read
   // The board's columns; a `sparse` one (a Deal link, Events' Location …) only once a task on the board uses it (usedColumns).
   const columns = usedColumns(schema, all.flatMap((g) => g.items), { deals: state.deals || [] });
   // Wide enough for every column at its width (as the headings set them), with the Task column at least ~200px.
-  const colWidth = (c) => (c.type === 'text' ? 220 : c.type === 'client' || c.type === 'deal' ? 176 : 124);
+  const colWidth = (c) => (c.type === 'text' ? 220 : c.type === 'client' || c.type === 'deal' || c.type === 'tags' ? 176 : 124);
   const minWidth = Math.max(820, 340 + columns.reduce((t, c) => t + colWidth(c), 0));
 
   const addGroup = () => {
@@ -227,7 +228,7 @@ export default function TableView({ boardId, schema, groups, onOpen, onAdd, read
                         <th className="min-w-[200px] p-3 text-left font-medium">{itemWord(schema)}</th>
                         <th className="w-10"><span className="sr-only">Updates</span></th>
                         {columns.map((c) => (
-                          <th key={c.key} className={cn('p-3 font-medium', c.type === 'text' ? 'min-w-[220px] text-left' : c.type === 'client' || c.type === 'deal' ? 'w-[176px]' : 'w-[124px]')}>{c.label}</th>
+                          <th key={c.key} className={cn('p-3 font-medium', c.type === 'text' ? 'min-w-[220px] text-left' : c.type === 'client' || c.type === 'deal' || c.type === 'tags' ? 'w-[176px]' : 'w-[124px]')}>{c.label}</th>
                         ))}
                         {actionsCell && <th className="w-[80px]"><span className="sr-only">Actions</span></th>}
                       </tr>
@@ -299,6 +300,14 @@ export default function TableView({ boardId, schema, groups, onOpen, onAdd, read
                                   <td key={c.key} className="px-1.5">
                                     <LabelPicker label={`${c.label} for ${it.name}`} value={departmentOf(board, it)} options={DEPARTMENTS} labels={MODULE_LABELS}
                                       muted={!it.values[c.key]} allowEmpty={Boolean(it.values[c.key])} readOnly={readOnly}
+                                      onChange={(v) => actions.updateItem(boardId, it.id, { values: { [c.key]: v } })} />
+                                  </td>
+                                );
+                              }
+                              if (c.type === 'tags') {
+                                return (
+                                  <td key={c.key} className="px-1.5">
+                                    <TagsEditor value={it.values[c.key]} label={it.name} readOnly={readOnly} compact
                                       onChange={(v) => actions.updateItem(boardId, it.id, { values: { [c.key]: v } })} />
                                   </td>
                                 );

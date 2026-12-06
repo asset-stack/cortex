@@ -1978,10 +1978,10 @@ const { BOARD_SCHEMAS: SCHEMAS, PRIORITY: PRIO, PRIORITY_HINTS } = await import(
 await check('owners: Projects, Marketing, Outreach and Clients boards have one Owner and Priority (Urgent → Low, each with a meaning); Work in Progress keeps its people', () => {
   const cols = (m) => SCHEMAS[m].columns.map((c) => `${c.key}:${c.type}`).join(' ');
   // §20: Also on after the Owner, and the Department last, on every team board (Projects then has the Deal, §22).
-  assert.equal(cols('projects'), 'people:owner also:also status:status priority:label due:date department:department deal:deal');
-  assert.equal(cols('outreach'), 'deal:deal people:owner also:also status:status priority:label due:date department:department', 'Outreach boards link a task to its deal');
-  assert.equal(cols('clients'), 'client:client people:owner also:also status:status priority:label due:date department:department', 'Clients boards say which client (their Deal column went with Demos, §26)');
-  assert.equal(cols('marketing'), 'people:owner also:also status:status priority:label type:label channel:label approval:label due:date location:text industry:text rating:label department:department');
+  assert.equal(cols('projects'), 'people:owner also:also status:status priority:label due:date tags:tags department:department deal:deal');
+  assert.equal(cols('outreach'), 'deal:deal people:owner also:also status:status priority:label due:date tags:tags department:department', 'Outreach boards link a task to its deal');
+  assert.equal(cols('clients'), 'client:client people:owner also:also status:status priority:label due:date tags:tags department:department', 'Clients boards say which client (their Deal column went with Demos, §26)');
+  assert.equal(cols('marketing'), 'people:owner also:also status:status priority:label type:label channel:label approval:label due:date location:text industry:text rating:label tags:tags department:department');
   assert.equal(cols('pipeline'), 'details:text status:status people:people department:department');
   assert.deepEqual(Object.keys(PRIO), ['Urgent', 'High', 'Medium', 'Low']);
   assert.deepEqual(Object.keys(PRIORITY_HINTS), Object.keys(PRIO), 'every priority says what it means');
@@ -2638,7 +2638,7 @@ await check('§25/§26 Pipeline › Demos: one fixed board (Projects underneath,
   const { DEAL_TASKS_BOARD, isDealTasks, schemaOf } = await import('../src/data/boards.js');
   const deal = { id: DEAL_TASKS_BOARD, module: 'projects', name: 'Demos', owner: '', groups: [{ id: 'g-dt', name: 'Next steps', items: [] }] };
   assert.deepEqual([isDealTasks(deal), isDealTasks({ id: 'x', module: 'projects' }), isDealTasks(null)], [true, false, false]);
-  assert.equal(schemaOf(deal).columns.map((c) => c.label).join('|'), 'Owner|Also on|Status|Priority|Due|Department|Deal');
+  assert.equal(schemaOf(deal).columns.map((c) => c.label).join('|'), 'Owner|Also on|Status|Priority|Due|Tags|Department|Deal');
   assert.deepEqual([work.hasDeal(deal), work.hasOwner(deal), work.hasAlso(deal), work.hasDepartment(deal), work.hasPriority(deal)], [true, true, true, true, true]);
   assert.equal(schemaOf(deal), schemaOf({ ...deal }), 'the same schema object');
   // Its own department is Pipeline (its area); another can be picked, and picking Pipeline stores ''.
@@ -2710,7 +2710,7 @@ await check('§28 posting types: Features, Industry, Internal, Clients, Other (i
 await check('§30 Events columns: Location, Industry, Rating before Department; shown (table and drawer) only on a board whose tasks use them; the Deal column still in every drawer', async () => {
   const { usedColumns } = await import('../src/lib/boards.js');
   const keys = SCHEMAS.marketing.columns.map((c) => c.key);
-  assert.deepEqual(keys.slice(-4), ['location', 'industry', 'rating', 'department']);
+  assert.deepEqual(keys.slice(-5), ['location', 'industry', 'rating', 'tags', 'department']);
   assert.deepEqual(Object.keys(SCHEMAS.marketing.columns.find((c) => c.key === 'rating').options), ['Essential', 'High', 'Medium']);
   const shown = (items, opts) => usedColumns(SCHEMAS.marketing, items, opts).map((c) => c.key);
   const posts = [{ values: { type: 'Industry' } }];
@@ -2722,7 +2722,7 @@ await check('§30 Events columns: Location, Industry, Rating before Department; 
   // Where Location shows, the date and Location come first, before Status (owner, 2026-12-02); elsewhere the order stays.
   const rated = [{ values: { location: 'Sydney', industry: 'Water', rating: 'High' } }];
   assert.equal(shown(rated).join(' '), 'people also due location status priority type channel approval industry rating department');
-  assert.equal(shown(rated, { drawer: true }).join(' '), 'people also due location status priority type channel approval industry rating department');
+  assert.equal(shown(rated, { drawer: true }).join(' '), 'people also due location status priority type channel approval industry rating tags department');
   assert.equal(shown(posts).join(' '), 'people also status priority type channel approval due department', 'a posting board keeps Due after Approval');
   assert.equal(usedColumns(SCHEMAS.projects, []).map((c) => c.key).join(' '), SCHEMAS.projects.columns.filter((c) => !c.sparse).map((c) => c.key).join(' '), 'other modules untouched');
   // The Deal column (sparse: true): hidden in a table until used (and only for a deal that's still there), always in the drawer.
@@ -4882,6 +4882,28 @@ await check('templates: cleaned tasks (blank names dropped, known priorities, da
   assert.deepEqual(tpl.templateTasks({ items: [{ name: 'A', priority: 'Low', days: 0 }, { name: 'B', days: 3 }, { name: 'C', days: null }] }, { start: '2026-12-30' }),
     [{ name: 'A', priority: 'Low', due: '2026-12-30' }, { name: 'B', priority: '', due: '2027-01-02' }, { name: 'C', priority: '', due: '' }]);
   assert.deepEqual(tpl.templateTasks({ items: [{ name: 'A', days: 1 }] }, { start: 'soon' }), [{ name: 'A', priority: '', due: '' }], 'no start, no due dates');
+});
+
+const tagsLib = await import('../src/lib/tags.js');
+const workLib = await import('../src/lib/work.js');
+await check('tags: cleaned (no #, trimmed, 30 characters, no repeats whatever the case, 8 at most), team boards only, and listed only from boards you can see', () => {
+  assert.deepEqual(tagsLib.cleanTags(['  #Video ', 'video', 'Case   study', '', 'x'.repeat(40), 7, null]), ['Video', 'Case study', 'x'.repeat(30), '7']);
+  assert.equal(tagsLib.cleanTags(Array.from({ length: 12 }, (_, i) => `t${i}`)).length, 8);
+  const team = { id: 'b1', module: 'projects', owner: '', groups: [] };
+  const mine = { id: 'b2', module: 'projects', owner: 'u1', groups: [] };
+  assert.deepEqual(workLib.boardValues(team, { tags: ['A', 'a', ' B '] }).tags, ['A', 'B']);
+  assert.equal('tags' in workLib.boardValues(mine, { tags: ['A'] }), false, 'personal pages have no Tags');
+  const item = (id, tags, extra = {}) => ({ id, name: id, values: { tags, ...extra.values }, done: Boolean(extra.done), updates: [], subtasks: [] });
+  const st = {
+    me: 'u2', users: [{ id: 'u1', role: 'admin', active: true }, { id: 'u2', role: 'staff', active: true }], moduleAccess: [{ userId: 'u2', module: 'marketing', level: 'none' }],
+    boards: [
+      { id: 'p', module: 'projects', owner: '', groups: [{ id: 'g', items: [item('a', ['Video'], { values: { due: '2026-12-09' } }), item('b', ['video', 'Web'], { done: true }), item('c', ['Video'], { values: { due: '2026-12-01' } })] }] },
+      { id: 'm', module: 'marketing', owner: '', groups: [{ id: 'g', items: [item('d', ['Video', 'Secret'])] }] },
+    ],
+  };
+  assert.deepEqual(tagsLib.allTags(st), [{ tag: 'Video', open: 2, total: 3 }, { tag: 'Web', open: 0, total: 1 }], 'Marketing is hidden from u2');
+  assert.deepEqual(tagsLib.tasksWithTag(st, ' VIDEO ').map((x) => x.item.id), ['c', 'a', 'b'], 'open by due date, then done');
+  assert.deepEqual(tagsLib.allTags(st, { viewer: 'u1' }).map((t) => `${t.tag}:${t.total}`), ['Secret:1', 'Video:4', 'Web:1']);
 });
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed');

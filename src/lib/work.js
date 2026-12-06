@@ -1,6 +1,7 @@
 // Who owns a board task and what comes first (docs/PHASE2.md §17, §18): a task's owner, handing it over and accepting
 // it, the Dashboard's task lists, the Team pages, the admins' Needs attention list, @mentions in task updates, where a
 // task lives, a client's linked tasks and Do today. Pure, with relative imports, so scripts/test-sync.mjs runs it in Node.
+import { cleanTags } from './tags.js';
 import { canEditBoard, canView, canViewBoard } from './access.js';
 import { BOARD_MODULES, MODULE_LABELS, areaOf, boardTitle, departmentOf, departmentValue } from './boards.js';
 import { mentionedUserIds } from './mentionText.js';
@@ -59,6 +60,10 @@ export function boardValues(board, values) {
     else delete out.department;
   }
   if ('also' in out && !hasAlso(board)) delete out.also;
+  if ('tags' in out) {
+    if (columns(board).some((c) => c.type === 'tags')) out.tags = cleanTags(out.tags);
+    else delete out.tags;
+  }
   return out;
 }
 

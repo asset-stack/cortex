@@ -1,3 +1,4 @@
+import TagsEditor from './TagsEditor';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Pencil, Trash2, X } from 'lucide-react';
 import { useStore, useUsers } from '@/data/store';
@@ -101,6 +102,10 @@ export default function ItemDrawer({ boardId, schema, itemId, onClose, readOnly 
                 {c.type === 'department' && (
                   <LabelPicker label={c.label} value={departmentOf(board, item)} options={DEPARTMENTS} labels={MODULE_LABELS}
                     muted={!item.values[c.key]} allowEmpty={Boolean(item.values[c.key])} readOnly={readOnly}
+                    onChange={(v) => actions.updateItem(boardId, item.id, { values: { [c.key]: v } })} />
+                )}
+                {c.type === 'tags' && (
+                  <TagsEditor value={item.values[c.key]} label={item.name} readOnly={readOnly}
                     onChange={(v) => actions.updateItem(boardId, item.id, { values: { [c.key]: v } })} />
                 )}
                 {c.type === 'client' && (

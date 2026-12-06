@@ -18,6 +18,7 @@ import Companies from '@/pages/Companies';
 import Clients from '@/pages/Clients';
 import Outreach from '@/pages/Outreach';
 import Settings from '@/pages/Settings';
+import Tags from '@/pages/Tags';
 
 function Page({ route, sub }) {
   switch (route) {
@@ -26,6 +27,7 @@ function Page({ route, sub }) {
       return <BoardPage module={route} sub={sub} />;
     case 'calendar': return <Calendar />;
     case 'team': return <Team userId={sub} />;
+    case 'tags': return <Tags sub={sub} />;
     case 'pipeline': return <Pipeline sub={sub} />;
     // The CRM (§31): #/contacts/<id>, #/companies/<id> and #/pipeline/<deal id> are records.
     case 'contacts': return <Contacts sub={sub} />;

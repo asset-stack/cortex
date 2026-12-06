@@ -1772,3 +1772,14 @@ name), `autoMap` gives it back to the name.
   items an array of at most 40. Each task is added by the store's `applyTemplate`, as the person using it, through the
   board's own rules (the owner must be able to edit the board, as with New task). Rules in `src/lib/templates.js`.
 - **Before 0025** Settings → Templates says which file to run and From template is hidden.
+
+## 52. Tags across departments (no migration)
+
+- **What**: a task on a team board can carry **tags** (free labels such as *Video* or *Case study*, at most 8, 30
+  characters each). A board shows its **Tags** column (before Department) once one of its tasks has a tag; the task's
+  drawer always has it. Adding a tag suggests the ones already in use. **Tags** in the menu lists every tag with its
+  open count, and a tag's tasks across boards (open first, by due date), each opening on its own board.
+- **Rules** (`src/lib/tags.js`): `values.tags` (task values are JSON, so no migration), cleaned by `boardValues()`
+  (`cleanTags()`: no '#', no repeats whatever the case) and kept only on boards with a Tags column (team boards: not
+  personal pages or Work in Progress). The Tags page lists only tasks on boards you can see (`canViewBoard`), so a tag
+  never shows a board's tasks to someone who can't open it. An `@Name` still never changes anything (§17).
