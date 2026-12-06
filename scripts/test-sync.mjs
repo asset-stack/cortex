@@ -4944,5 +4944,18 @@ await check('notifications: handed to you, accepted, comments on yours (not ones
   assert.deepEqual(notif.notificationsFor(many, 'u1', { today: '2026-12-06', todayTs: '2026-12-06T00:00:00Z', now }).map((n) => `${n.kind}:${n.text}`), ['overdue-many:4'], 'more than three overdue: one line');
 });
 
+await check('Alt+↑/↓: one place within the group, then across to the next group’s top or the previous group’s end; not past the ends', async () => {
+  const { keyMovePlace } = await import('../src/lib/boards.js');
+  const gs = [{ id: 'g1', items: [{ id: 'a' }, { id: 'b' }, { id: 'c' }] }, { id: 'g2', items: [] }, { id: 'g3', items: [{ id: 'd' }] }];
+  assert.deepEqual(keyMovePlace(gs, 'b', -1), { groupId: 'g1', beforeId: 'a' });
+  assert.deepEqual(keyMovePlace(gs, 'a', 1), { groupId: 'g1', beforeId: 'c' });
+  assert.deepEqual(keyMovePlace(gs, 'b', 1), { groupId: 'g1', beforeId: null }, 'to the end');
+  assert.deepEqual(keyMovePlace(gs, 'c', 1), { groupId: 'g2', beforeId: null }, 'into an empty group below');
+  assert.deepEqual(keyMovePlace(gs, 'd', -1), { groupId: 'g2', beforeId: null }, 'to the end of the group above');
+  assert.equal(keyMovePlace(gs, 'a', -1), null);
+  assert.equal(keyMovePlace(gs, 'd', 1), null);
+  assert.equal(keyMovePlace(gs, 'zz', 1), null);
+});
+
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed');
 process.exit(failures ? 1 : 0);

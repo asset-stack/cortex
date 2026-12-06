@@ -1795,3 +1795,10 @@ name), `autoMap` gives it back to the name.
   the person can see; mentions are Mentions' own `mentionsOf()`. Due and overdue count as new at the start of your day,
   so they come back once a day while they last. "Read" is when you last opened the list, kept on this device by the
   store's `readPref` / `writePref` (`notif-seen:<user id>`).
+
+## 54. Move a task from the keyboard (no migration)
+
+- On a board's table, with a task's name focused, **Alt+↑ / Alt+↓** moves it one place up or down its group; off the
+  top of a group it goes to the end of the group above, off the bottom to the top of the group below (a collapsed
+  group opens). Focus stays on the task. Only for editors, and only while the table shows the board's own order (not
+  sorted). The move is the same `placeItem` as dragging (`keyMovePlace()` in `src/lib/boards.js`).

@@ -182,3 +182,21 @@ export function resolveBoard(state, visible, module, sub, itemId) {
   return mine.find((b) => !b.owner && !isDealTasks(b)) || (module === 'projects' && mine.find((b) => b.owner === state?.me))
     || mine.find((b) => !isDealTasks(b)) || null;
 }
+
+/**
+ * Where Alt+↑ / Alt+↓ moves a task on its board (§54): one place up or down its group, against the board's full order
+ * (`groups` as the board keeps them); off the top of a group to the end of the one above, off the bottom to the top of
+ * the one below. → { groupId, beforeId (null: the group's end) } for placeItem, or null when it can't move.
+ */
+export function keyMovePlace(groups, itemId, dir) {
+  const gi = (groups || []).findIndex((g) => g.items.some((i) => i.id === itemId));
+  if (gi < 0 || (dir !== -1 && dir !== 1)) return null;
+  const items = groups[gi].items;
+  const at = items.findIndex((i) => i.id === itemId);
+  if (dir === -1) {
+    if (at > 0) return { groupId: groups[gi].id, beforeId: items[at - 1].id };
+    return gi > 0 ? { groupId: groups[gi - 1].id, beforeId: null } : null;
+  }
+  if (at < items.length - 1) return { groupId: groups[gi].id, beforeId: items[at + 2]?.id ?? null };
+  return gi < groups.length - 1 ? { groupId: groups[gi + 1].id, beforeId: groups[gi + 1].items[0]?.id ?? null } : null;
+}
