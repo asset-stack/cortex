@@ -8,11 +8,11 @@ import { Avatar, AvatarStack } from '@/components/ui';
 import NewTaskModal from '@/components/board/NewTaskModal';
 import { useAccess } from '@/lib/access';
 import { boardHref } from '@/lib/boards';
-import { LINK_LABELS, URL_MAX, canAddEntry, canChangeEntry, linksOf, timelineOf } from '@/lib/crm';
+import { LINK_LABELS, URL_MAX, canAddEntry, canChangeEntry, linksOf, timelineOf, when as entryDay } from '@/lib/crm';
 import { ago, localYmd, safeUrl, shortDate } from '@/lib/format';
 import { clientTasks, dealTasks, isWaiting, whereOf } from '@/lib/work';
 import { allContacts } from '@/lib/companies';
-import { contactsOfRecord, emailStatus, lastAt } from '@/lib/crmEmails';
+import { contactsOfRecord, emailStatus, lastAt, timelineWithEmails } from '@/lib/crmEmails';
 import { cn } from '@/lib/cn';
 
 const ICON = 'grid h-8 w-8 shrink-0 place-items-center rounded-full dimmer hover:bg-white/10 hover:text-white';
@@ -185,11 +185,22 @@ function Entry({ e, onEdit, onRemoved }) {
 
 /** A deal's or client's notes and meetings, newest first; Note and Meeting add one (Pipeline edit for a deal, Clients
  *  edit for a client); their author, or an admin, edits or deletes them. */
-export function Timeline({ target }) {
+const TIMELINE_KINDS = [['', 'All'], ['note', 'Notes'], ['meeting', 'Meetings'], ['email', 'Emails']];
+
+/**
+ * A deal's or company's timeline: notes and meetings, and (with `emails`, from 0024, §46) the emails with its contacts
+ * in among them by day, with All / Notes / Meetings / Emails once there are emails.
+ */
+export function Timeline({ target, emails: withEmails = false }) {
   const { state, actions, missing } = useStore();
   const [form, setForm] = useState(null); // { kind, … } new, or an entry being edited
+  const [kind, setKind] = useState('');
   const [ref, focusOn] = useSectionFocus();
-  const list = timelineOf(state, target);
+  const mail = useRecordEmails(withEmails ? (target.dealId ? { dealId: target.dealId } : { companyId: target.clientId }) : null);
+  const emailRows = mail?.ok ? mail.rows : [];
+  const names = new Map(allContacts(state).map((c) => [c.id, c.name || c.email]));
+  const items = timelineWithEmails(timelineOf(state, target), emailRows, { kind: emailRows.length ? kind : '', dayOf: entryDay });
+  const list = items.filter((x) => x.type === 'entry').map((x) => x.e);
   // Not before 0012 has run (live mode: crm_entries missing); a client's older notes still show.
   const canAdd = !missing.includes('crm_entries')
     && canAddEntry(state, { ...target, clientId: target.clientId || state.deals.find((d) => d.id === target.dealId)?.clientId || '' });
@@ -208,10 +219,21 @@ export function Timeline({ target }) {
       )}>
         Timeline
       </Heading>
+      {emailRows.length > 0 && (
+        <div role="group" aria-label="Show" className="mt-2 flex flex-wrap gap-1.5">
+          {TIMELINE_KINDS.map(([k, label]) => (
+            <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)}
+              className={cn('h-8 rounded-full px-3 text-[12.5px] font-semibold', kind === k ? 'chip-on' : 'chip')}>{label}</button>
+          ))}
+        </div>
+      )}
       {form && <EntryForm key={form.id || form.kind} initial={form} onSave={(f) => { const ok = save(f); if (ok) close(); return ok; }} onCancel={close} />}
-      {list.length === 0 && !form && <p className="mt-1 dimmer">Nothing yet.</p>}
+      {items.length === 0 && !form && <p className="mt-1 dimmer">Nothing yet.</p>}
+      {mail && !mail.ok && !mail.missing && <p className="mt-1 text-rose-200">Couldn’t load emails.</p>}
       <ol className="mt-3 flex flex-col gap-2.5">
-        {list.map((e) => (form?.id === e.id ? null : <Entry key={e.id} e={e} onEdit={(x) => setForm({ ...x })} onRemoved={() => focusOn('heading')} />))}
+        {items.map((x) => (x.type === 'email'
+          ? <EmailItem key={`mail:${x.e.id}`} e={x.e} name={names.get(x.e.contactId)} />
+          : form?.id === x.e.id ? null : <Entry key={x.e.id} e={x.e} onEdit={(y) => setForm({ ...y })} onRemoved={() => focusOn('heading')} />))}
       </ol>
     </section>
   );
@@ -226,17 +248,44 @@ const EMAIL_TONE = { Replied: 'bg-emerald-500/25 text-emerald-100', Bounced: 'bg
  * contact's address. Headers only (who, when, our subject, whether they replied); never the text. Read when the record
  * opens; hidden before 0024 has run.
  */
-export function Emails({ target }) {
+/** The emails with a record's contacts: null while loading (or with no target), then the store's result. */
+function useRecordEmails(target) {
   const { state, crm } = useStore();
-  const contacts = contactsOfRecord(state, target);
-  const ids = contacts.map((c) => c.id).sort().join(',');
+  const ids = target ? contactsOfRecord(state, target).map((c) => c.id).sort().join(',') : '';
   const [res, setRes] = useState(null);
   useEffect(() => {
     let live = true;
+    if (!target || !crm) { setRes(null); return undefined; }
     if (!ids) { setRes({ ok: true, rows: [] }); return undefined; }
-    crm?.emails(ids.split(',')).then((r) => { if (live) setRes(r); });
+    crm.emails(ids.split(',')).then((r) => { if (live) setRes(r); });
     return () => { live = false; };
-  }, [crm, ids]);
+  }, [crm, ids, Boolean(target)]); // eslint-disable-line react-hooks/exhaustive-deps
+  return res;
+}
+
+function EmailItem({ e, name }) {
+  const status = emailStatus(e);
+  const when = lastAt(e);
+  return (
+    <li className="flex items-start gap-3 rounded-2xl bg-white/[0.06] p-3">
+      <Mail className="mt-0.5 h-4 w-4 shrink-0 dim" aria-hidden="true" />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="min-w-0 truncate font-semibold">{e.subject || '(no subject)'}</span>
+          <span className={cn('rounded-full px-2 py-0.5 text-[11.5px] font-semibold', EMAIL_TONE[status])}>{status}</span>
+        </div>
+        <div className="mt-0.5 text-[12.5px] dim">
+          {[`${e.sender || 'Us'} → ${name || e.to}`, e.sentCount > 1 && `${e.sentCount} emails`, when && shortDate(localYmd(new Date(when)))].filter(Boolean).join(' · ')}
+        </div>
+      </div>
+    </li>
+  );
+}
+
+/** A contact's emails, on its own (a contact has no timeline). */
+export function Emails({ target }) {
+  const { state, crm } = useStore();
+  const res = useRecordEmails(target);
   if (!crm || res?.missing) return null;
   const names = new Map(allContacts(state).map((c) => [c.id, c.name || c.email]));
   const rows = res?.ok ? res.rows : [];
@@ -248,24 +297,7 @@ export function Emails({ target }) {
       {res?.ok && rows.length === 0 && <p className="mt-1 dimmer">No emails yet.</p>}
       {rows.length > 0 && (
         <ol className="mt-3 flex flex-col gap-2.5">
-          {rows.map((e) => {
-            const status = emailStatus(e);
-            const when = lastAt(e);
-            return (
-              <li key={e.id} className="flex items-start gap-3 rounded-2xl bg-white/[0.06] p-3">
-                <Mail className="mt-0.5 h-4 w-4 shrink-0 dim" aria-hidden="true" />
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <span className="min-w-0 truncate font-semibold">{e.subject || '(no subject)'}</span>
-                    <span className={cn('rounded-full px-2 py-0.5 text-[11.5px] font-semibold', EMAIL_TONE[status])}>{status}</span>
-                  </div>
-                  <div className="mt-0.5 text-[12.5px] dim">
-                    {[`${e.sender || 'Us'} → ${names.get(e.contactId) || e.to}`, e.sentCount > 1 && `${e.sentCount} emails`, when && shortDate(when.slice(0, 10))].filter(Boolean).join(' · ')}
-                  </div>
-                </div>
-              </li>
-            );
-          })}
+          {rows.map((e) => <EmailItem key={e.id} e={e} name={names.get(e.contactId)} />)}
         </ol>
       )}
     </section>

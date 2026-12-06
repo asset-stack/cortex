@@ -16,7 +16,7 @@ import { CreateContact, CreateDeal, parseAmountText } from '@/components/crm/Cre
 import {
   AssocPicker, AssocRow, InlineSelect, Monogram, OwnerCell, Panel, PanelAction, Property, QuickAction, RecordCard, RecordLayout,
 } from '@/components/crm/Record';
-import { Emails, Links, NextSteps, Timeline } from '@/components/crm/Profile';
+import { Links, NextSteps, Timeline } from '@/components/crm/Profile';
 import Proposals from '@/components/crm/Proposals';
 import {
   LIFECYCLES, allContacts, canEditCompany, companyIdOf, dealOrg, findCompany, findContact, forecast, isOpen, lifecycleOf, pipelineReport, weighted,
@@ -548,8 +548,7 @@ function DealRecord({ id }) {
       <div id="deal-activity" className="mt-5 flex flex-col gap-7 rounded-[24px] glass glass-rim p-5">
         <NextSteps target={{ dealId: deal.id }} />
         <Proposals deal={deal} onWin={canWin && !won ? () => move(deal.id, WON) : undefined} />
-        <Timeline target={{ dealId: deal.id }} />
-        <Emails target={{ dealId: deal.id }} />
+        <Timeline target={{ dealId: deal.id }} emails />
         <Links target={{ dealId: deal.id }} />
       </div>
       {company && making && (

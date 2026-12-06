@@ -11,7 +11,8 @@ import { CreateCompany, CreateContact, CreateDeal } from '@/components/crm/Creat
 import {
   AssocPicker, AssocRow, InlineSelect, LifecyclePill, Monogram, OwnerCell, Panel, PanelAction, Property, QuickAction, RecordCard, RecordLayout,
 } from '@/components/crm/Record';
-import { Emails, Links, NextSteps, Timeline } from '@/components/crm/Profile';
+import { Links, NextSteps, Timeline } from '@/components/crm/Profile';
+import { CompanyProposals } from '@/components/crm/Proposals';
 import LeadIcon from '@/components/LeadIcon';
 import { CLIENT_SECTIONS, ClientSection } from '@/pages/clients/ClientsTab';
 import {
@@ -287,8 +288,8 @@ function CompanyRecord({ id }) {
         {tab === 'overview' ? (
           <div className="flex flex-col gap-7">
             <NextSteps target={{ clientId: company.id }} />
-            <Timeline target={{ clientId: company.id }} />
-            <Emails target={{ companyId: company.id }} />
+            <CompanyProposals companyId={company.id} />
+            <Timeline target={{ clientId: company.id }} emails />
             <Links target={{ clientId: company.id }} />
           </div>
         ) : <ClientSection c={company} tab={tab} />}

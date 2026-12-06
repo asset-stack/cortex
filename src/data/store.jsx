@@ -7,7 +7,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { createSeed, demoMeetings, migrate } from './seed';
 import { ALL_STAGES, BOARD_SCHEMAS, DEAL_STAGES, WON, cleanDealPatch, hasDates, isDealTasks, isLead, leadOf, withPeople } from './boards';
 import { LIVE, supabase } from '@/data/backend/client';
-import { cleanProposalPatch, newProposal, statusChange } from '@/lib/proposals';
+import { cleanProposalPatch, duplicateProposal, newProposal, statusChange } from '@/lib/proposals';
 import { LISTS, VIEWS_PER_LIST, cleanConfig, cleanViewName, viewsOf } from '@/lib/listViews';
 import { emailRow, emailsForContacts } from '@/lib/crmEmails';
 import { TABLES, assemble, columnsKey, diff, flatten, normalizeRow, stable } from '@/data/backend/schema';
@@ -1106,6 +1106,13 @@ function createActions(mutate, mode) {
       if (!deal) return false;
       const p = { id: uid(), ...newProposal({ deal, company: findCompany(d, companyIdOf(deal)), proposals: d.proposals || [], me: d.me, today: localYmd(), makeId: uid }), createdAt: nowIso() };
       (d.proposals ||= []).unshift(p);
+      return p.id;
+    }),
+    duplicateProposal: (id) => !absent('proposals') && editing('pipeline', (d) => {
+      const from = (d.proposals || []).find((x) => x.id === id);
+      if (!from) return false;
+      const p = { id: uid(), ...duplicateProposal(from, { proposals: d.proposals, me: d.me, today: localYmd(), makeId: uid }), createdAt: nowIso() };
+      d.proposals.unshift(p);
       return p.id;
     }),
     updateProposal: (id, patch = {}) => !absent('proposals') && editing('pipeline', (d) => {

@@ -2,6 +2,7 @@
 // deal's, company's or contact's contacts. One rule set: crm_emails() in 0024 (whoever sees the contact) ⇄
 // emailsForContacts() here, used by demo mode. Read on demand, never kept in state.
 import { allContacts, companyIdOf, companyLevel, findCompany } from './companies.js';
+import { localYmd } from './format.js';
 
 const str = (v) => String(v ?? '');
 
@@ -55,4 +56,19 @@ export function emailsForContacts(state, threads = [], contactIds = []) {
     .map((t) => emailRow(t, byEmail.get(str(t.prospectEmail ?? t.prospect_email).toLowerCase())))
     .sort((a, b) => lastAt(b).localeCompare(lastAt(a)) || a.threadId.localeCompare(b.threadId))
     .slice(0, 200);
+}
+
+/**
+ * A record's timeline with its emails in it (§46): notes and meetings (timelineOf, already newest first) and emails, each
+ * on its day (an email on the day of its latest event, here), newest first; on the same day, the latest first.
+ * `kind` filters: '' all, 'note', 'meeting' or 'email'. Returns [{ type: 'entry', e } | { type: 'email', e }].
+ */
+export function timelineWithEmails(entries, emails, { kind = '', dayOf } = {}) {
+  const stamp = (x) => (x.type === 'email' ? lastAt(x.e) : x.e.createdAt) || '';
+  const day = (x) => (x.type === 'email' ? (stamp(x) ? localYmd(new Date(stamp(x))) : '') : dayOf(x.e));
+  const all = [
+    ...(kind === '' || kind === 'note' || kind === 'meeting' ? entries.filter((e) => !kind || e.kind === kind).map((e) => ({ type: 'entry', e })) : []),
+    ...(kind === '' || kind === 'email' ? (emails || []).map((e) => ({ type: 'email', e })) : []),
+  ];
+  return all.sort((a, b) => (day(a) < day(b) ? 1 : day(a) > day(b) ? -1 : String(stamp(b)).localeCompare(String(stamp(a)))));
 }

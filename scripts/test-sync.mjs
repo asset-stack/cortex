@@ -4843,5 +4843,30 @@ await check('emails on records: a deal’s contacts and its company’s, matched
   assert.equal(crmMail.emailStatus({ autoAt: 'x' }), 'Auto-reply');
 });
 
+await check('proposals: Duplicate makes a fresh draft; a company lists its own and its deals’', () => {
+  let n = 0;
+  const from = { id: 'p1', dealId: 'd1', clientId: 'c1', number: 'P-2026-004', title: 'T', status: 'accepted', intro: 'I', terms: 'X', gst: false,
+    sentAt: 'S', decidedAt: 'D', issuedOn: '2026-01-01', items: [{ id: 'a', desc: 'Sub', qty: 2, unit: 10 }] };
+  const d = prop.duplicateProposal(from, { proposals: [from], me: 'u2', today: '2026-12-06', makeId: () => `n${++n}` });
+  assert.deepEqual(d, { dealId: 'd1', clientId: 'c1', number: 'P-2026-005', title: 'T', status: 'draft', issuedOn: '2026-12-06', validUntil: '2027-01-05',
+    intro: 'I', terms: 'X', items: [{ id: 'n1', desc: 'Sub', qty: 2, unit: 10 }], gst: false, createdBy: 'u2', sentAt: '', decidedAt: '' });
+  const st = { proposals: [{ id: 'a', clientId: 'c1', createdAt: '1' }, { id: 'b', dealId: 'd9', createdAt: '3' }, { id: 'c', dealId: 'd2', clientId: 'c2', createdAt: '2' }] };
+  assert.deepEqual(prop.proposalsOfCompany(st, 'c1', ['d9']).map((p) => p.id), ['b', 'a']);
+});
+
+await check('timeline with emails: emails in among notes and meetings by day, newest first, and the kind filter', async () => {
+  const crmLib = await import('../src/lib/crm.js');
+  const entries = [
+    { id: 'm', kind: 'meeting', happenedOn: '2026-11-10', createdAt: '2026-11-20T00:00:00Z' },
+    { id: 'n', kind: 'note', createdAt: '2026-11-05T12:00:00Z' },
+  ];
+  const mails = [{ id: 'e1', lastSentAt: '2026-11-07T12:00:00Z' }, { id: 'e2', firstAt: '2026-11-01T12:00:00Z', replyAt: '2026-11-15T12:00:00Z' }];
+  const ids = (k) => crmMail.timelineWithEmails(entries, mails, { kind: k, dayOf: crmLib.when }).map((x) => x.e.id);
+  assert.deepEqual(ids(''), ['e2', 'm', 'e1', 'n']);
+  assert.deepEqual(ids('email'), ['e2', 'e1']);
+  assert.deepEqual(ids('meeting'), ['m']);
+  assert.deepEqual(ids('note'), ['n']);
+});
+
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed');
 process.exit(failures ? 1 : 0);

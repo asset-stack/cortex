@@ -1710,7 +1710,8 @@ name), `autoMap` gives it back to the name.
 
 ## 46. 0024: emails on records
 
-- **What**: a deal's, company's and contact's page has **Emails**: the outreach threads (0010, the team's connected
+- **What**: a deal's and a company's **Timeline** has its emails in among its notes and meetings by day (All / Notes /
+  Meetings / Emails, `timelineWithEmails()`); a contact's page lists its own as **Emails**. They are the outreach threads (0010, the team's connected
   mailboxes) with its contacts, matched by the contact's address (a deal: its own contacts and its company's). Each shows
   our subject, who sent it and to whom, how many emails we sent, the last date and Replied / Bounced / Auto-reply /
   No reply yet. As 0010: headers only, never message text. No change to the google function or Google permissions.
@@ -1739,6 +1740,8 @@ name), `autoMap` gives it back to the name.
 - **Status**: Mark sent / Accepted / Declined / Back to draft (`statusChange()`). Mark sent moves an open deal to
   Proposal sent and makes its amount the proposal's ex-GST subtotal. Accepted offers **Won** (Closed won → Make client
   as usual); nothing else happens by itself.
+- **Duplicate** makes a new draft from a proposal (`duplicateProposal()`: new number, today, valid 30 days). A company's
+  page lists the proposals of all its deals (`proposalsOfCompany()`), each opening its deal.
 - **Access**: `proposals` (0024) follows Pipeline: view reads, edit writes (`can_view('pipeline')` /
   `can_edit('pipeline')` ⇄ the store's `editing('pipeline')`). Deleting a deal keeps its proposals (deal link cleared).
   Hidden before 0024.

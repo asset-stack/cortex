@@ -6407,7 +6407,8 @@ async function phase17(ctx) {
   const monday = await attempt('select public.ensure_todos($1::date) as n', ['2026-12-07']);
   await as(null);
   const mondayRows = (await rows(`select coalesce(nullif(ref, ''), source) as r, day::text as day from todos
-    where assignee_id = $1 and day = '2026-12-07' and source = 'automation' order by position`, [boss])).map((r) => r.r);
+    where assignee_id = $1 and day = '2026-12-07' and source = 'automation' and not done order by position`, [boss])).map((r) => r.r);
+  // (not done: earlier checks' to-dos set aside above, dated by the real clock, can fall on this Monday too)
   const fn17 = await one("select prosecdef, array_to_string(proconfig, ',') as config from pg_proc where proname = 'ensure_todos'");
   const grants = await one(`select has_function_privilege('anon', 'public.ensure_todos(date)', 'execute') as anon,
     has_function_privilege('authenticated', 'public.ensure_todos(date)', 'execute') as users`);

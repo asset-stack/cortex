@@ -64,6 +64,17 @@ export function newProposal({ deal = {}, company = null, proposals = [], me = ''
   };
 }
 
+/** A new draft from an existing proposal (Duplicate): the same title, intro, items, GST and terms, a new number, dated
+ *  today and valid for 30 days, on the same deal. */
+export function duplicateProposal(p = {}, { proposals = [], me = '', today, makeId = () => '' } = {}) {
+  return {
+    dealId: p.dealId || '', clientId: p.clientId || '', number: nextNumber(proposals, today), title: str(p.title).slice(0, PROPOSAL_LIMITS.title),
+    status: 'draft', issuedOn: today, validUntil: addDays(today, VALID_DAYS), intro: str(p.intro), terms: str(p.terms),
+    items: (Array.isArray(p.items) ? p.items : []).slice(0, PROPOSAL_LIMITS.items).map((x) => cleanItem({ ...x, id: '' }, makeId)),
+    gst: p.gst !== false, createdBy: me, sentAt: '', decidedAt: '',
+  };
+}
+
 /** What an edit may change, cleaned: title, number, dates, intro, terms, items, gst (status goes through setStatus). */
 export function cleanProposalPatch(patch = {}, makeId) {
   const out = {};
@@ -103,3 +114,10 @@ export function statusChange(p, status, { now, deal = null, stages = [] } = {}) 
 /** A deal's proposals, newest first. */
 export const proposalsOf = (state, dealId) => (state?.proposals || []).filter((p) => p.dealId === dealId)
   .sort((a, b) => str(b.createdAt).localeCompare(str(a.createdAt)) || str(b.number).localeCompare(str(a.number)));
+
+/** A company's proposals: on it, or on any of its deals; newest first. */
+export const proposalsOfCompany = (state, companyId, dealIds = []) => {
+  const deals = new Set(dealIds);
+  return (state?.proposals || []).filter((p) => (companyId && p.clientId === companyId) || deals.has(p.dealId))
+    .sort((a, b) => str(b.createdAt).localeCompare(str(a.createdAt)) || str(b.number).localeCompare(str(a.number)));
+};

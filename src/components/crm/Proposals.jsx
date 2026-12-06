@@ -3,18 +3,62 @@
 // editing('pipeline') ⇄ 0024's policies). Marking one Sent moves its open deal to Proposal sent at the proposal's
 // ex-GST total (statusChange in src/lib/proposals.js).
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { FileText, Plus, Printer, Trash2, Trophy, X } from 'lucide-react';
+import { Copy, FileText, Plus, Printer, Trash2, Trophy, X } from 'lucide-react';
 import { useStore } from '@/data/store';
 import { useAccess } from '@/lib/access';
 import { ConfirmModal, Drawer } from '@/components/ui';
 import { printCard } from '@/pages/clients/invoice';
 import { allContacts, findCompany } from '@/lib/companies';
-import { PROPOSAL_LIMITS, PROPOSAL_STATUS, proposalTotals, proposalsOf } from '@/lib/proposals';
+import { companyDeals } from '@/lib/crm';
+import { PROPOSAL_LIMITS, PROPOSAL_STATUS, proposalTotals, proposalsOf, proposalsOfCompany } from '@/lib/proposals';
 import { formatAbn, fullDate, money2, shortDate } from '@/lib/format';
 import { cn } from '@/lib/cn';
 
 const str = (v) => String(v ?? '');
 const BTN = 'inline-flex h-9 items-center gap-1.5 rounded-full chip px-3.5 text-[13px] font-semibold disabled:cursor-not-allowed disabled:opacity-50';
+
+const ROW = 'flex w-full items-center gap-3 rounded-2xl bg-white/[0.06] p-3 text-left hover:bg-white/10';
+
+function ProposalRow({ p, extra = '' }) {
+  return (
+    <>
+      <FileText className="h-4 w-4 shrink-0 dim" aria-hidden="true" />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-semibold">{p.title || 'Untitled proposal'}</span>
+        <span className="block text-[12.5px] dim">{[p.number, p.issuedOn && shortDate(p.issuedOn), extra].filter(Boolean).join(' · ')}</span>
+      </span>
+      <span className="shrink-0 text-right">
+        <span className="block font-bold tnum">{money2(proposalTotals(p).total)}</span>
+        <ProposalPill status={p.status} />
+      </span>
+    </>
+  );
+}
+
+/** A company's proposals, from all its deals (§48): each opens its deal. Hidden when there are none. */
+export function CompanyProposals({ companyId }) {
+  const { state, missing } = useStore();
+  const access = useAccess();
+  if (missing.includes('proposals') || !access.canView('pipeline')) return null;
+  const deals = companyDeals(state, companyId);
+  const list = proposalsOfCompany(state, companyId, deals.map((d) => d.id));
+  if (!list.length) return null;
+  const dealName = new Map(deals.map((d) => [d.id, d.name]));
+  return (
+    <section>
+      <h3 className="font-bold">Proposals<span className="ml-1.5 dimmer font-semibold">({list.length})</span></h3>
+      <ul className="mt-3 flex flex-col gap-2">
+        {list.map((p) => (
+          <li key={p.id}>
+            {p.dealId
+              ? <a href={`#/pipeline/${p.dealId}`} className={ROW}><ProposalRow p={p} extra={dealName.get(p.dealId)} /></a>
+              : <div className={ROW}><ProposalRow p={p} /></div>}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 export function ProposalPill({ status }) {
   const s = PROPOSAL_STATUS[status] || PROPOSAL_STATUS.draft;
@@ -42,23 +86,13 @@ export default function Proposals({ deal, onWin }) {
         <ul className="mt-3 flex flex-col gap-2">
           {list.map((p) => (
             <li key={p.id}>
-              <button type="button" onClick={() => setOpenId(p.id)} className="flex w-full items-center gap-3 rounded-2xl bg-white/[0.06] p-3 text-left hover:bg-white/10">
-                <FileText className="h-4 w-4 shrink-0 dim" aria-hidden="true" />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-semibold">{p.title || 'Untitled proposal'}</span>
-                  <span className="block text-[12.5px] dim">{[p.number, p.issuedOn && shortDate(p.issuedOn)].filter(Boolean).join(' · ')}</span>
-                </span>
-                <span className="shrink-0 text-right">
-                  <span className="block font-bold tnum">{money2(proposalTotals(p).total)}</span>
-                  <ProposalPill status={p.status} />
-                </span>
-              </button>
+              <button type="button" onClick={() => setOpenId(p.id)} className={ROW}><ProposalRow p={p} /></button>
             </li>
           ))}
         </ul>
       )}
       <Drawer open={Boolean(open)} onClose={() => setOpenId('')} title={open ? open.number || 'Proposal' : ''} width={680}>
-        {open && <ProposalEditor key={open.id} p={open} deal={deal} editable={editable} onWin={onWin} onRemoved={() => setOpenId('')} />}
+        {open && <ProposalEditor key={open.id} p={open} deal={deal} editable={editable} onWin={onWin} onRemoved={() => setOpenId('')} onOpen={setOpenId} />}
       </Drawer>
     </section>
   );
@@ -67,7 +101,7 @@ export default function Proposals({ deal, onWin }) {
 /** A number field's text while typing ('' and '1.' allowed), saved as a number. */
 const numText = (v) => (v === 0 || v ? String(v) : '');
 
-function ProposalEditor({ p, deal, editable, onWin, onRemoved }) {
+function ProposalEditor({ p, deal, editable, onWin, onRemoved, onOpen }) {
   const { state, actions } = useStore();
   const ref = useRef(null);
   const [draft, setDraft] = useState(() => ({ ...p, items: p.items.map((x) => ({ ...x, qty: numText(x.qty), unit: numText(x.unit) })) }));
@@ -184,6 +218,9 @@ function ProposalEditor({ p, deal, editable, onWin, onRemoved }) {
         {editable && (
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" onClick={save} disabled={!dirty} className="btn-primary inline-flex h-10 items-center rounded-full px-5 font-semibold disabled:opacity-50">Save</button>
+            <button type="button" onClick={() => { save(); const id = actions.duplicateProposal(p.id); if (id) onOpen(id); }} className={BTN}>
+              <Copy className="h-3.5 w-3.5" aria-hidden="true" />Duplicate
+            </button>
             <button type="button" onClick={() => setConfirm(true)} className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-full px-3 font-semibold text-rose-200 hover:bg-white/10">
               <Trash2 className="h-4 w-4" aria-hidden="true" />Delete
             </button>

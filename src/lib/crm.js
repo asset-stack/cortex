@@ -69,7 +69,7 @@ export function cleanEntry(fields = {}) {
 /** The deals a client came from (Make client; a second deal for the same organisation joins the same client). */
 export const dealsOfClient = (state, clientId) => (clientId ? (state?.deals || []).filter((d) => d.clientId === clientId) : []);
 // A company's deals (0018: linked by company_id, or made it a client), whose entries show on its timeline too.
-const companyDeals = (state, clientId) => (state?.deals || []).filter((d) => d.clientId === clientId || d.companyId === clientId);
+export const companyDeals = (state, clientId) => (state?.deals || []).filter((d) => d.clientId === clientId || d.companyId === clientId);
 
 // The entries on a deal, or on a client (its own and its deals': those reach it in the database at Make client, and
 // may not have come back yet), each once.
@@ -81,7 +81,7 @@ function entriesOf(state, { dealId = '', clientId = '' }) {
   return all.filter((e) => e.clientId === clientId || deals.has(e.dealId));
 }
 // Newest first: a meeting by the day it happened, anything else by the day (here) it was added; then the latest added.
-const when = (e) => (e.kind === 'meeting' && e.happenedOn) || (e.createdAt ? localYmd(new Date(e.createdAt)) : '');
+export const when = (e) => (e.kind === 'meeting' && e.happenedOn) || (e.createdAt ? localYmd(new Date(e.createdAt)) : '');
 const newestFirst = (a, b) => (when(a) < when(b) ? 1 : when(a) > when(b) ? -1 : String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
 
 /**
