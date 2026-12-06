@@ -16,7 +16,7 @@ setup steps are in `DEPLOY.md`.
 - Keep demo mode working. Without `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` the app runs on localStorage
   and seed data, and CI builds it that way (no env vars), so the build must never require them.
 - Supabase schema changes go in a new numbered file in `supabase/migrations/` (`0003_….sql`, …). **Never edit a
-  migration that has been applied** (`0001`–`0013` and `0015`–`0024` are live in production; `0014` was skipped:
+  migration that has been applied** (`0001`–`0013` and `0015`–`0024` are live in production, `0025` waiting to run; `0014` was skipped:
   0016 drops what it adds, so never run it there): fix forward in the next file (`0018_….sql`). A migration must never mention `module_level` unless it redefines it
   (`scripts/test-sync.mjs` reads the staff defaults from the newest file that does). Every table
   keeps row-level security on with policies that require `is_staff()` (directly or through `is_admin()` /
@@ -100,6 +100,9 @@ setup steps are in `DEPLOY.md`.
   `src/lib/proposals.js` (Mark sent moves an open deal to Proposal sent at the ex-GST subtotal). The printed proposal and its
   PDF (`src/lib/proposalPdf.js`, on demand) both come from `proposalModel()`; admins email it through the invoices' `send`
   route (§49).
+- **Task templates (0025, `docs/PHASE2.md` §51)**: `task_templates` / `state.templates` (everyone reads, admins write);
+  From template adds each task through `applyTemplate` as the person using it, under the board's own rules. Ticking a
+  Do-today to-do finishes its task (§50, `toggleTodo`), never the other way round. Rules in `src/lib/templates.js`.
 - **My list (0017, `docs/PHASE2.md` §27)**: `my_list` / `state.myList` is each person's own list at the top of their
   Dashboard, never linked to a task, day or deal. Private, enforced twice with the same rule: RLS lets only its owner
   read or write a line (`user_id = auth.uid()`, admins and the SuperAdmin too) ⇄ the store's `addListItem` /

@@ -8,6 +8,7 @@ import { createSeed, demoMeetings, migrate } from './seed';
 import { ALL_STAGES, BOARD_SCHEMAS, DEAL_STAGES, WON, cleanDealPatch, hasDates, isDealTasks, isLead, leadOf, withPeople } from './boards';
 import { LIVE, supabase } from '@/data/backend/client';
 import { cleanProposalPatch, duplicateProposal, newProposal, proposalContacts, statusChange } from '@/lib/proposals';
+import { cleanTemplate, templateTasks } from '@/lib/templates';
 import { LISTS, VIEWS_PER_LIST, cleanConfig, cleanViewName, viewsOf } from '@/lib/listViews';
 import { emailRow, emailsForContacts } from '@/lib/crmEmails';
 import { TABLES, assemble, columnsKey, diff, flatten, normalizeRow, stable } from '@/data/backend/schema';
@@ -20,7 +21,7 @@ import {
   isYmd, makeTodo, mondayOf, nextInvoiceNumber, termsOf, toHhmm, uid,
 } from '@/lib/automations';
 import { TEAM_TIMEZONE, browserTimezone, daysBetween, invoiceTotals, localYmd, parseAmount, ymdIn } from '@/lib/format';
-import { acceptedValues, boardValues, dueKey, itemRef, newTaskValues, nextValues, todoForItem, todoItemId } from '@/lib/work';
+import { acceptedValues, boardValues, dueKey, hasClient, hasDeal, itemOfTodo, itemRef, newTaskValues, nextValues, todoForItem, todoItemId } from '@/lib/work';
 import { canAddEntry, canChangeEntry, carryDealEntriesLocal, cleanEntry, dropDealEntriesLocal } from '@/lib/crm';
 import { cleanListText, listOf, placeLine } from '@/lib/myList';
 import {
@@ -707,13 +708,24 @@ function createActions(mutate, mode) {
       Object.assign(t, next);
       return true;
     }),
-    toggleTodo: (id) => mutate((d) => {
-      const t = d.todos.find((x) => x.id === id);
-      if (!mayTodo(d, t)) return false;
-      t.done = !t.done;
-      t.doneAt = t.done ? nowIso() : '';
-      return true;
-    }),
+    // Ticking a Do-today to-do finishes its task too (§50), where you can edit its board; unticking never reopens it.
+    toggleTodo: (id) => {
+      const ok = mutate((d) => {
+        const t = d.todos.find((x) => x.id === id);
+        if (!mayTodo(d, t)) return false;
+        t.done = !t.done;
+        t.doneAt = t.done ? nowIso() : '';
+        return true;
+      });
+      if (!ok) return ok;
+      const task = mode.read((s) => {
+        const t = s.todos.find((x) => x.id === id);
+        const found = t?.done && itemOfTodo(s, t);
+        return found && canEditBoard(s, found.board) && found.item.values?.status !== 'Done' ? found : null;
+      });
+      if (task) actions.updateItem(task.board.id, task.item.id, { values: { status: 'Done' } });
+      return ok;
+    },
     // The person who added it, or an admin (as the database allows).
     deleteTodo: (id) => mutate((d) => {
       const t = d.todos.find((x) => x.id === id);
@@ -1564,6 +1576,49 @@ function createActions(mutate, mode) {
       if (!c?.contracts.some((x) => x.id === contractId)) return false;
       c.contracts = c.contracts.filter((x) => x.id !== contractId);
       return true;
+    }),
+
+    // ── Task templates (0025, §51): admins add, change and delete them; anyone who can edit a board uses them ──
+
+    addTemplate: (fields = {}) => !absent('task_templates') && admin((d) => {
+      const t = { id: uid(), ...cleanTemplate(fields), createdBy: d.me, createdAt: nowIso() };
+      if (!t.name) return false;
+      (d.templates ||= []).push(t);
+      return t.id;
+    }),
+    updateTemplate: (id, patch = {}) => !absent('task_templates') && admin((d) => {
+      const t = (d.templates || []).find((x) => x.id === id);
+      const next = t && cleanTemplate({ ...t, ...patch });
+      if (!next?.name) return false;
+      Object.assign(t, next);
+      return true;
+    }),
+    removeTemplate: (id) => !absent('task_templates') && admin((d) => {
+      const before = (d.templates || []).length;
+      d.templates = (d.templates || []).filter((x) => x.id !== id);
+      return d.templates.length < before;
+    }),
+    // A template's tasks onto one board you can edit, for `owner` (who must be able to edit it too), due from `start`;
+    // a deal's or client's on boards that keep one. Each through the board's own rules, as addItem. → how many, or false.
+    applyTemplate: (templateId, { boardId, owner = '', start = '', dealId = '', clientId = '' } = {}) => onBoard(boardId, (d, b) => {
+      const t = (d.templates || []).find((x) => x.id === templateId);
+      const who = owner || d.me;
+      if (!t || !canEditBoard(d, b, who)) return false;
+      const tasks = templateTasks(t, { start: start || localYmd() });
+      if (!tasks.length) return false;
+      if (!b.groups.length) b.groups.push(firstGroup(b.module));
+      const g = b.groups[0];
+      tasks.forEach((x) => {
+        const item = newItem({ name: x.name, values: {} }, [d.me]);
+        const values = {
+          owner: who, priority: x.priority || 'Medium', due: x.due, status: 'Not started',
+          ...(hasDeal(b) && dealId ? { deal: dealId } : {}), ...(hasClient(b) && clientId ? { client: clientId } : {}),
+        };
+        item.values = boardValues(b, seeing(d, b, newTaskValues(values, { me: d.me, now: nowIso() })));
+        item.done = false;
+        g.items.push(item);
+      });
+      return tasks.length;
     }),
 
     // ── Automation rules (0021, §35): admins add, change, order and delete them ──

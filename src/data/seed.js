@@ -712,6 +712,7 @@ export function createSeed() {
   closeDatesDemo(state);
   stageTimesDemo(state);
   crmMoreDemo(state);
+  templatesDemo(state);
   return state;
 }
 
@@ -912,6 +913,37 @@ function crmMoreDemo(data) {
   }
 }
 
+// 0025 (§51) in the demo, once: three task templates.
+function templatesDemo(data) {
+  data.templates ??= [];
+  if (data.templatesSeeded) return;
+  data.templatesSeeded = true;
+  const at = new Date(Date.now() - 5 * 86400000).toISOString();
+  const t = (name, items) => ({ id: id('tt'), name, items, createdBy: 'david', createdAt: at });
+  data.templates.push(
+    t('Demo prep', [
+      { name: 'Confirm attendees and time', priority: 'High', days: 0 },
+      { name: 'Load their sample assets into the demo site', priority: 'High', days: 1 },
+      { name: 'Tailor the demo script to their asset classes', priority: 'Medium', days: 2 },
+      { name: 'Send the follow-up and next steps', priority: 'Medium', days: 4 },
+    ]),
+    t('Onboarding', [
+      { name: 'Kick-off call', priority: 'High', days: 0 },
+      { name: 'Collect their asset register', priority: 'High', days: 3 },
+      { name: 'Set up users and roles', priority: 'Medium', days: 5 },
+      { name: 'Data load and check', priority: 'Medium', days: 10 },
+      { name: 'Field app training', priority: 'Medium', days: 14 },
+      { name: '30-day check-in', priority: 'Low', days: 30 },
+    ]),
+    t('Design update', [
+      { name: 'Brief and references', priority: 'Medium', days: 0 },
+      { name: 'First draft', priority: 'Medium', days: 3 },
+      { name: 'Review and changes', priority: 'Medium', days: 5 },
+      { name: 'Final files', priority: 'Low', days: 7 },
+    ]),
+  );
+}
+
 const COLLECTIONS = ['moduleAccess', 'todos', 'routines', 'payments', 'bankStatements', 'expenses', 'subscriptions', 'timeEntries', 'tools',
   'crmEntries', 'myList'];
 
@@ -1054,5 +1086,6 @@ export function migrate(data) {
   closeDatesDemo(data);
   stageTimesDemo(data);
   crmMoreDemo(data);
+  templatesDemo(data);
   return data;
 }

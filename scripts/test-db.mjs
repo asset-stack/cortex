@@ -52,6 +52,7 @@ const migration21 = await readFile(new URL('supabase/migrations/0021_rules.sql',
 const migration22 = await readFile(new URL('supabase/migrations/0022_schedule.sql', root), 'utf8');
 const migration23 = await readFile(new URL('supabase/migrations/0023_deal_stage_times.sql', root), 'utf8');
 const migration24 = await readFile(new URL('supabase/migrations/0024_crm_more.sql', root), 'utf8');
+const migration25 = await readFile(new URL('supabase/migrations/0025_task_templates.sql', root), 'utf8');
 const setupAdmins = await readFile(new URL('supabase/setup-admins.sql', root), 'utf8');
 
 // The parts of a Supabase project the migration relies on. auth.uid() / auth.jwt() read the same
@@ -5313,6 +5314,8 @@ async function syncWriteCheck({ david, alice, boss, hello, early, newcomer, boar
       { id: uid(), mailbox: '', pinned: false, body: 'For every mailbox', author: david, createdAt: '2026-10-06T00:00:00.000Z' },
     ],
     outreachSheet: 'https://docs.google.com/spreadsheets/d/1ExampleSyncCheckSheetId0123456789/edit#gid=0',
+    // Task templates (0025).
+    templates: [{ id: uid(), name: 'Sync template', items: [{ name: 'First', priority: 'High', days: 0 }, { name: 'Second', priority: '', days: null }], createdBy: david, createdAt: '2026-10-25T00:00:00.000Z' }],
     // Saved list views and proposals (0024).
     listViews: [{ id: uid(), user: david, list: 'deals', name: 'Sync view', position: 0, createdAt: '2026-10-25T00:00:00.000Z',
       config: { view: 'open', q: 'rail', filters: { owner: david }, sort: { id: 'amount', dir: 'desc' }, columns: ['amount', 'stage'] } }],
@@ -7056,6 +7059,50 @@ async function phase24(ctx) {
   return ctx;
 }
 
+async function phase25(ctx) {
+  const { boss, hello, david, carol } = ctx;
+  // 139. 0025 runs on top, whole, again and statement by statement, with its done row. task_templates: every active
+  // staff member reads them, only admins write; items must be an array of at most 40; synced.
+  await as(null);
+  const run = async () => db.exec(migration25).then((r) => ({ error: null, done: r.at(-1)?.rows?.[0]?.done ?? null }),
+    async (e) => { await db.exec('rollback').catch(() => {}); return { error: e.message, done: null }; });
+  const first = await run();
+  const second = await run();
+  const splitErrors = await runSplit(db, migration25, { continueOnError: true });
+  if (first.error) { check('139. 0025 runs', false, first); return null; }
+  const res = {};
+  await as(boss);
+  const t = (await one(`insert into task_templates (name, items) values ('Demo prep', '[{"name":"Book the room","priority":"High","days":0},{"name":"Send the deck","days":2}]') returning id, created_by`));
+  res.createdBy = t.created_by === boss;
+  res.badItems = (await error(`insert into task_templates (name, items) values ('Bad', '{"name":"x"}')`)) !== null;
+  res.tooMany = (await error('insert into task_templates (name, items) values ($1, $2)', ['Many', JSON.stringify(Array.from({ length: 41 }, (_, i) => ({ name: `T${i}` })))])) !== null;
+  res.longName = (await error('insert into task_templates (name) values ($1)', ['x'.repeat(81)])) !== null;
+  await as(hello);
+  res.helloReads = (await one('select count(*)::int as n from task_templates')).n;
+  res.helloInserts = (await error("insert into task_templates (name) values ('Mine')")) !== null;
+  res.helloUpdates = await affected("update task_templates set name = 'Changed' where id = $1", [t.id]);
+  res.helloDeletes = await affected('delete from task_templates where id = $1', [t.id]);
+  await as(david);
+  res.superUpdates = await affected("update task_templates set name = 'Demo prep (v2)' where id = $1", [t.id]);
+  await db.query('update profiles set active = false where id = $1', [carol]);
+  await as(carol);
+  res.inactiveReads = (await one('select count(*)::int as n from task_templates')).n;
+  await as(null);
+  await db.query('update profiles set active = true where id = $1', [carol]);
+  await as(boss);
+  res.adminDeletes = await affected('delete from task_templates where id = $1', [t.id]);
+  await as(null);
+  const pubs = (await rows("select tablename from pg_publication_tables where pubname = 'supabase_realtime' and tablename = 'task_templates'")).map((x) => x.tablename);
+  const anon = await one("select has_table_privilege('anon', 'public.task_templates', 'select') as s");
+  check('139. 0025: task templates are read by everyone on the team, written only by admins; items a short array; synced',
+    first.error === null && second.error === null && !splitErrors.length && first.done === 'Cortex 0025 applied'
+      && stable(res) === stable({ createdBy: true, badItems: true, tooMany: true, longName: true, helloReads: 1, helloInserts: true,
+        helloUpdates: 0, helloDeletes: 0, superUpdates: 1, inactiveReads: 0, adminDeletes: 1 })
+      && stable(pubs) === stable(['task_templates']) && anon.s === false,
+    { res, pubs, anon, splitErrors, second });
+  return ctx;
+}
+
 // An unexpected exception (e.g. a policy now raising where a check expected 0 rows) is a failure too.
 try {
   const ctx = await main();
@@ -7082,7 +7129,8 @@ try {
   const ctx22 = ctx21 && await phase22(ctx21);
   const ctx23 = ctx22 && await phase23(ctx22);
   const ctx24 = ctx23 && await phase24(ctx23);
-  if (ctx24) await syncWriteCheck(ctx24);
+  const ctx25 = ctx24 && await phase25(ctx24);
+  if (ctx25) await syncWriteCheck(ctx25);
   if (ctx6) await editorRunCheck();
 } catch (e) {
   check('the run finished without an unexpected error', false, e.message);

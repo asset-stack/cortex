@@ -1755,3 +1755,20 @@ name), `autoMap` gives it back to the name.
   contacts with an address (else its company's, `proposalContacts()`), the draft from `proposalEmail()`. Sending a draft
   marks it Sent (the deal moves as Mark sent does), and the deal's timeline gets a note of who it went to. Staff never
   send, as with invoices.
+
+## 50. Ticking a Do-today to-do finishes its task (no migration)
+
+- A to-do made by **Do today** (`ref` `item:<id>`) finishes its task when you tick it: the task goes to Done through
+  `updateItem` (so Done's automation rules run), where you can edit its board. Unticking never reopens the task.
+  (`toggleTodo` in the store; §17 and §18, "Later, not built".)
+
+## 51. 0025: task templates
+
+- **What**: a template is a named set of tasks (name, priority, due N days after the start). Admins add, change and
+  delete them in **Settings → Templates**. A deal's or client's **Tasks** has **From template**: pick a template, the
+  owner and the start day, see the tasks and their due dates, and add them all (a deal's on Pipeline › Demos, a
+  client's on a Clients board). The demo has Demo prep, Onboarding and Design update.
+- **Rules**: `task_templates` (0025): everyone on the team reads, admins write (`is_admin()` ⇄ the store's `admin()`);
+  items an array of at most 40. Each task is added by the store's `applyTemplate`, as the person using it, through the
+  board's own rules (the owner must be able to edit the board, as with New task). Rules in `src/lib/templates.js`.
+- **Before 0025** Settings → Templates says which file to run and From template is hidden.

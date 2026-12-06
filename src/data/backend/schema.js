@@ -152,6 +152,8 @@ const COLUMNS = {
     id: 'id', name: t, trigger: t, match: t, source_board: t, board_id: t, task: t, owner: t, due_in: 'intOrNull', priority: t, active: 'bool',
     position: 'int', created_by: 'fk', created_at: 'ts',
   },
+  // Task templates (0025, §51): everyone reads, admins write. items: [{ name, priority, days }].
+  task_templates: { id: 'id', name: t, items: 'json', position: 'int', created_by: 'fk', created_at: 'ts' },
   // The AI inbox (0020, §33): suggestions from the person's own mail. Added by the google function; the app changes
   // status and item_id (Accept, Dismiss) and deletes.
   inbox_suggestions: {
@@ -220,6 +222,7 @@ export const TABLES = [
   // After profiles, clients, client_contacts and deals; the database has only your own rows.
   { name: 'inbox_suggestions', key: byId, since: '0020_inbox.sql' },
   { name: 'automation_rules', key: byId, since: '0021_rules.sql' },
+  { name: 'task_templates', key: byId, since: '0025_task_templates.sql' },
   { name: 'client_tasks', key: byId, parent: ['clients', 'client_id'] },
   { name: 'billing_plans', key: byId, parent: ['clients', 'client_id'] }, // before invoices (invoices.plan_id)
   { name: 'invoices', key: byId, parent: ['clients', 'client_id'], setNull: { plan_id: 'billing_plans' } },
@@ -478,6 +481,9 @@ export function flatten(state) {
     id: r.id, name: r.name, trigger: r.trigger, match: r.match, source_board: r.sourceBoard, board_id: r.boardId, task: r.task, owner: r.owner,
     due_in: r.dueIn, priority: r.priority, active: r.active !== false, position: i, created_by: r.createdBy || null, created_at: r.createdAt || null,
   }));
+  (state.templates || []).forEach((x, i) => put('task_templates', {
+    id: x.id, name: x.name, items: Array.isArray(x.items) ? x.items : [], position: i, created_by: x.createdBy || null, created_at: x.createdAt || null,
+  }));
   (state.inbox || []).forEach((x) => put('inbox_suggestions', {
     id: x.id, user_id: x.user || null, message_id: x.messageId, thread_id: x.threadId, from_name: x.fromName, from_email: x.fromEmail,
     summary: x.summary, task: x.task, due: x.due, priority: x.priority, owner_id: x.owner, company_id: x.companyId, contact_id: x.contactId,
@@ -660,6 +666,9 @@ export function assemble(rowsByTable, { me } = {}) {
         owner: r.owner || 'record', dueIn: r.due_in ?? null, priority: r.priority, active: r.active !== false, createdBy: r.created_by ?? '',
         createdAt: r.created_at ?? '',
       })),
+    // Task templates (0025), in their order.
+    templates: all('task_templates').sort((a, b) => (a.position ?? 0) - (b.position ?? 0) || cmp(a.created_at || '', b.created_at || '') || cmp(a.id, b.id))
+      .map((x) => ({ id: x.id, name: x.name, items: Array.isArray(x.items) ? x.items : [], createdBy: x.created_by ?? '', createdAt: x.created_at ?? '' })),
     // The AI inbox (0020): newest mail first.
     inbox: all('inbox_suggestions').sort(newest('received_at')).map((x) => ({
       id: x.id, user: x.user_id ?? '', messageId: x.message_id, threadId: x.thread_id, fromName: x.from_name, fromEmail: x.from_email,

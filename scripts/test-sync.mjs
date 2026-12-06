@@ -231,6 +231,11 @@ const fixture = () => ({
     { id: 'ru-2', name: '', trigger: 'company_lifecycle', match: 'customer', sourceBoard: '', boardId: 'b-1', task: 'Kick-off with {company}', owner: 'actor',
       dueIn: null, priority: '', active: false, createdBy: '', createdAt: '2026-10-22T01:00:00.000Z' },
   ],
+  // Task templates (0025), in their order.
+  templates: [
+    { id: 'tt-1', name: 'Demo prep', items: [{ name: 'Book the room', priority: 'High', days: 0 }, { name: 'Send the deck', priority: '', days: 2 }], createdBy: U1, createdAt: '2026-10-21T01:00:00.000Z' },
+    { id: 'tt-2', name: 'Onboarding', items: [], createdBy: '', createdAt: '2026-10-22T01:00:00.000Z' },
+  ],
   // The AI inbox (0020): newest mail first.
   inbox: [
     { id: 'ib-1', user: U1, messageId: 'm2', threadId: 't2', fromName: 'Pat', fromEmail: 'pat@example.com', summary: 'Wants a demo', task: 'Book Pat a demo',
@@ -341,7 +346,8 @@ await check('assemble: order and state fields', () => {
   const back = assemble(flatten(s), { me: U1 });
   assert.deepEqual(Object.keys(back).sort(), ['approvals', 'boards', 'channels', 'clients', 'contacts', 'deals', 'emails', 'lastRead',
     'messages', 'org', 'sequences', 'users', 'moduleAccess', 'routines', 'todos', 'timeEntries', 'payments', 'bankStatements',
-    'expenses', 'subscriptions', 'tools', 'mailboxes', 'outreachNotes', 'outreachSheet', 'calendarEvents', 'crmEntries', 'myList', 'looseContacts', 'inbox', 'rules', 'listViews', 'proposals'].sort());
+    'expenses', 'subscriptions', 'tools', 'mailboxes', 'outreachNotes', 'outreachSheet', 'calendarEvents', 'crmEntries', 'myList', 'looseContacts', 'inbox', 'rules', 'templates', 'listViews', 'proposals'].sort());
+  assert.deepEqual(back.templates, s.templates, 'templates in order, every field back');
   assert.deepEqual(back.crmEntries, s.crmEntries, 'CRM entries newest first, every field back');
   assert.deepEqual(back.myList, s.myList, 'My list in its order, every field back');
   assert.deepEqual(back.boards.map((b) => b.id), ['b-ana', 'b-ben', 'b-web', 'b-gen', 'b-post', 'b-events']);
@@ -1464,11 +1470,11 @@ await check('sync: loadAll pages every table and normalises rows', async () => {
 // the schema cache") loses that feature, not the workspace.
 const NOT_FOUND = { code: 'PGRST205', message: "Could not find the table 'public.crm_entries' in the schema cache" };
 await check('sync: a table whose migration hasn’t run (TABLES since) is left out — no rows, no realtime, no writes — and the rest loads', async () => {
-  assert.deepEqual(TABLES.filter((t) => t.since).map((t) => [t.name, t.since]), [['crm_entries', '0012_crm_profile.sql'], ['my_list', '0017_my_list.sql'], ['list_views', '0024_crm_more.sql'], ['proposals', '0024_crm_more.sql'], ['inbox_suggestions', '0020_inbox.sql'], ['automation_rules', '0021_rules.sql']]);
+  assert.deepEqual(TABLES.filter((t) => t.since).map((t) => [t.name, t.since]), [['crm_entries', '0012_crm_profile.sql'], ['my_list', '0017_my_list.sql'], ['list_views', '0024_crm_more.sql'], ['proposals', '0024_crm_more.sql'], ['inbox_suggestions', '0020_inbox.sql'], ['automation_rules', '0021_rules.sql'], ['task_templates', '0025_task_templates.sql']]);
   const { sb, sync } = setup({ deals: [{ id: 'd1', name: 'D', value: 0, position: 0 }] });
   sb.failures.push({ table: 'crm_entries', method: 'select', ...NOT_FOUND, sticky: true });
   assert.deepEqual(await sync.probe(), ['crm_entries']);
-  assert.deepEqual(sb.calls.filter((c) => c.columns === 'id').map((c) => [c.table, c.columns, c.range]), [['crm_entries', 'id', [0, 0]], ['my_list', 'id', [0, 0]], ['list_views', 'id', [0, 0]], ['proposals', 'id', [0, 0]], ['inbox_suggestions', 'id', [0, 0]], ['automation_rules', 'id', [0, 0]]], 'one small select per since table');
+  assert.deepEqual(sb.calls.filter((c) => c.columns === 'id').map((c) => [c.table, c.columns, c.range]), [['crm_entries', 'id', [0, 0]], ['my_list', 'id', [0, 0]], ['list_views', 'id', [0, 0]], ['proposals', 'id', [0, 0]], ['inbox_suggestions', 'id', [0, 0]], ['automation_rules', 'id', [0, 0]], ['task_templates', 'id', [0, 0]]], 'one small select per since table');
   sync.subscribe(() => {});
   const tables = sb.channels.at(-1).handlers.map((h) => h.filter.table);
   assert.ok(!tables.includes('crm_entries') && tables.includes('deals') && tables.length === TABLES.length - 1, 'left out of realtime');
@@ -4866,6 +4872,16 @@ await check('timeline with emails: emails in among notes and meetings by day, ne
   assert.deepEqual(ids('email'), ['e2', 'e1']);
   assert.deepEqual(ids('meeting'), ['m']);
   assert.deepEqual(ids('note'), ['n']);
+});
+
+const tpl = await import('../src/lib/templates.js');
+await check('templates: cleaned tasks (blank names dropped, known priorities, days 0–365), and due dates from a start day', () => {
+  assert.deepEqual(tpl.cleanTemplate({ name: '  Demo   prep ', items: [{ name: ' Book  room ', priority: 'High', days: '2' }, { name: '  ' }, { name: 'X', priority: 'Soon', days: -4 }, { name: 'Y', days: 'abc' }, { name: 'Z', days: 999 }] }),
+    { name: 'Demo prep', items: [{ name: 'Book room', priority: 'High', days: 2 }, { name: 'X', priority: '', days: 0 }, { name: 'Y', priority: '', days: null }, { name: 'Z', priority: '', days: 365 }] });
+  assert.equal(tpl.cleanTemplateItems(Array.from({ length: 50 }, (_, i) => ({ name: `T${i}` }))).length, 40);
+  assert.deepEqual(tpl.templateTasks({ items: [{ name: 'A', priority: 'Low', days: 0 }, { name: 'B', days: 3 }, { name: 'C', days: null }] }, { start: '2026-12-30' }),
+    [{ name: 'A', priority: 'Low', due: '2026-12-30' }, { name: 'B', priority: '', due: '2027-01-02' }, { name: 'C', priority: '', due: '' }]);
+  assert.deepEqual(tpl.templateTasks({ items: [{ name: 'A', days: 1 }] }, { start: 'soon' }), [{ name: 'A', priority: '', due: '' }], 'no start, no due dates');
 });
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed');

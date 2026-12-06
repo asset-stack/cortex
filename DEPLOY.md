@@ -128,6 +128,9 @@ works without it, hides what needs it, and admins see a notice naming it until i
 `select to_regclass('public.proposals'), to_regclass('public.list_views');` (both named) or the `done` row. No function
 redeploy and no Google change.
 
+**Task templates** (`docs/PHASE2.md` §51): run `0025_task_templates.sql` (any time; until then Settings → Templates names
+the file and From template is hidden). Check with `select to_regclass('public.task_templates');` (named) or the `done` row.
+
 Once 0018 has run, the SuperAdmin's Cortex links every existing deal to its company and outreach contact by
 itself. `0019_crm_backfill.sql` is optional: it does the same in SQL and adds the trigger that gives Closed won on a
 prospect its contract to-do (`docs/PHASE2.md` §31). Check it with

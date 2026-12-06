@@ -1,11 +1,12 @@
 // The CRM profile's sections (docs/PHASE2.md §19), shared by a deal's profile (Pipeline) and a client's (Clients):
 // Tasks (board tasks linked to it), Timeline (notes and meetings) and Links. `target`: { dealId } or { clientId }.
 import { useEffect, useId, useRef, useState } from 'react';
-import { CalendarDays, ExternalLink, FileText, Link2, Mail, Pencil, Plus, StickyNote, Trash2 } from 'lucide-react';
+import { CalendarDays, ExternalLink, FileText, Link2, ListChecks, Mail, Pencil, Plus, StickyNote, Trash2 } from 'lucide-react';
 import { useStore, useUsers } from '@/data/store';
 import { PRIORITY } from '@/data/boards';
 import { Avatar, AvatarStack } from '@/components/ui';
 import NewTaskModal from '@/components/board/NewTaskModal';
+import ApplyTemplate from '@/components/crm/ApplyTemplate';
 import { useAccess } from '@/lib/access';
 import { boardHref } from '@/lib/boards';
 import { LINK_LABELS, URL_MAX, canAddEntry, canChangeEntry, linksOf, timelineOf, when as entryDay } from '@/lib/crm';
@@ -53,9 +54,11 @@ const escapeCancels = (cancel) => (e) => { if (e.key === 'Escape' && !e.defaultP
  *  every task field: on Pipeline › Demos for a deal (§26; before 0015, a Projects or Outreach board); a Clients board
  *  for a client). It shows in its owner's Team view and Dashboard. */
 export function NextSteps({ target }) {
-  const { state } = useStore();
+  const { state, missing } = useStore();
   const access = useAccess();
   const [adding, setAdding] = useState(false);
+  const [fromTemplate, setFromTemplate] = useState(false);
+  const templates = !missing.includes('task_templates') && (state.templates || []).some((t) => t.items.length);
   const rows = target.dealId ? dealTasks(state, target.dealId) : clientTasks(state, target.clientId);
   const modules = target.dealId ? ['projects', 'outreach'] : ['clients'];
   const boards = state.boards.filter((b) => modules.includes(b.module) && !b.owner);
@@ -64,9 +67,17 @@ export function NextSteps({ target }) {
   if (!rows.length && !boards.some(access.canViewBoard)) return null;
   return (
     <section>
-      <Heading actions={canAdd && <button type="button" onClick={() => setAdding(true)} className={SMALL_BTN}><Plus className="h-3.5 w-3.5" aria-hidden="true" />Add task</button>}>
+      <Heading actions={canAdd && (
+        <>
+          {templates && <button type="button" onClick={() => setFromTemplate(true)} className={SMALL_BTN}><ListChecks className="h-3.5 w-3.5" aria-hidden="true" />From template</button>}
+          <button type="button" onClick={() => setAdding(true)} className={SMALL_BTN}><Plus className="h-3.5 w-3.5" aria-hidden="true" />Add task</button>
+        </>
+      )}>
         Tasks
       </Heading>
+      {fromTemplate && (
+        <ApplyTemplate onClose={() => setFromTemplate(false)} modules={modules} {...(target.dealId ? { dealId: target.dealId } : { clientId: target.clientId })} />
+      )}
       {adding && (
         <NewTaskModal title="New task" onClose={() => setAdding(false)} modules={modules}
           {...(target.dealId ? { dealId: target.dealId } : { clientId: target.clientId })} />
