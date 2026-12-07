@@ -16,7 +16,7 @@ setup steps are in `DEPLOY.md`.
 - Keep demo mode working. Without `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` the app runs on localStorage
   and seed data, and CI builds it that way (no env vars), so the build must never require them.
 - Supabase schema changes go in a new numbered file in `supabase/migrations/` (`0003_….sql`, …). **Never edit a
-  migration that has been applied** (`0001`–`0013` and `0015`–`0026` are live in production, `0027` waiting to run; `0014` was skipped:
+  migration that has been applied** (`0001`–`0013` and `0015`–`0027` are live in production; `0014` was skipped:
   0016 drops what it adds, so never run it there): fix forward in the next file (`0018_….sql`). A migration must never mention `module_level` unless it redefines it
   (`scripts/test-sync.mjs` reads the staff defaults from the newest file that does). Every table
   keeps row-level security on with policies that require `is_staff()` (directly or through `is_admin()` /
