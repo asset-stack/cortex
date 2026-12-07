@@ -1908,3 +1908,14 @@ name), `autoMap` gives it back to the name.
   protection) or block them can make it early or never: it's a hint, not proof. Before 0028 the email goes without it.
 - **Rules** (no answer): `proposalFollowUps()` / `proposalOpens()` / `looksAfter()` in `src/lib/followUps.js`, the bell's
   `waiting` and `opened` kinds (`notificationsFor()`), the brief's `proposals` line; snoozes share the deals' (`p:<id>`).
+
+## 65. Phone and bell polish (no migration)
+
+- **Phone menu**: the page and board rows fade at the edge that has more (`useEdgeFade()`, `.edge-fade`), and the current
+  page's chip scrolls into view.
+- **Deal record**: on a phone the stages are one **Stage** picker (desktop keeps the stage bar); **Delete deal** moved to
+  the record card's **More** menu. Empty Tasks, Proposals, Timeline and Links show only their heading and buttons (the
+  "none yet" line is for people who can't add).
+- **Proposals**: titles and section headings wrap to two lines instead of being cut off.
+- **Bell**: tabs (All, Mentions, Tasks, Sales) once there are two kinds, **Mark all read**, and a snooze says
+  "Snoozed … until …" with **Undo**.

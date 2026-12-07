@@ -82,7 +82,8 @@ export function NextSteps({ target }) {
         <NewTaskModal title="New task" onClose={() => setAdding(false)} modules={modules}
           {...(target.dealId ? { dealId: target.dealId } : { clientId: target.clientId })} />
       )}
-      {rows.length === 0 ? <p className="mt-1 dimmer">None open.</p> : (
+      {/* Empty: the heading and its buttons say enough; only someone who can't add is told there's none. */}
+      {rows.length === 0 ? !canAdd && <p className="mt-1 dimmer">None open.</p> : (
         <ul className="mt-2 flex flex-col gap-1">
           {rows.map(({ item, board }) => (
             <li key={item.id}>
@@ -239,9 +240,9 @@ export function Timeline({ target, emails: withEmails = false }) {
         </div>
       )}
       {form && <EntryForm key={form.id || form.kind} initial={form} onSave={(f) => { const ok = save(f); if (ok) close(); return ok; }} onCancel={close} />}
-      {items.length === 0 && !form && <p className="mt-1 dimmer">Nothing yet.</p>}
+      {items.length === 0 && !form && !canAdd && <p className="mt-1 dimmer">Nothing yet.</p>}
       {mail && !mail.ok && !mail.missing && <p className="mt-1 text-rose-200">Couldn’t load emails.</p>}
-      <ol className="mt-3 flex flex-col gap-2.5">
+      <ol className={cn('flex flex-col gap-2.5', items.length > 0 && 'mt-3')}>
         {items.map((x) => (x.type === 'email'
           ? <EmailItem key={`mail:${x.e.id}`} e={x.e} name={names.get(x.e.contactId)} />
           : form?.id === x.e.id ? null : <Entry key={x.e.id} e={x.e} onEdit={(y) => setForm({ ...y })} onRemoved={() => focusOn('heading')} />))}
@@ -361,8 +362,8 @@ export function Links({ target }) {
           </div>
         </form>
       )}
-      {list.length === 0 && !f && <p className="mt-1 dimmer">No links yet.</p>}
-      <ul className="mt-2 flex flex-col gap-1">
+      {list.length === 0 && !f && !canAdd && <p className="mt-1 dimmer">No links yet.</p>}
+      <ul className={cn('flex flex-col gap-1', list.length > 0 && 'mt-2')}>
         {list.map((l) => (
           <li key={l.id} className="flex items-center gap-2 rounded-xl px-2 py-1 hover:bg-white/5">
             <Link2 className="h-4 w-4 shrink-0 dimmer" aria-hidden="true" />

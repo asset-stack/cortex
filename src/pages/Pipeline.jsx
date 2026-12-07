@@ -2,11 +2,11 @@
 // and weighted amount) through Closed won and Closed lost, or a table; a deal's record at #/pipeline/<id>, with its
 // company and contacts. Closed won makes the deal's company a customer (Pipeline and Clients edit, as Make client did).
 import { useCallback, useMemo, useState } from 'react';
-import { BarChart3, Building2, Hourglass, PieChart, CalendarDays, Columns3, List, StickyNote, Trash2, Trophy, XCircle } from 'lucide-react';
+import { BarChart3, Building2, Hourglass, MoreHorizontal, PieChart, CalendarDays, Columns3, List, StickyNote, Trash2, Trophy, XCircle } from 'lucide-react';
 import { useStore, useUsers } from '@/data/store';
 import { ALL_STAGES, DEAL_PRIORITIES, DEAL_STAGES, LEADS, LOST, STAGE_PROBABILITY, WON, dealStage, leadOf } from '@/data/boards';
 import { useAccess } from '@/lib/access';
-import { Avatar, ConfirmModal, KpiRow, Modal, PageHeader, Segmented } from '@/components/ui';
+import { Avatar, ConfirmModal, KpiRow, Modal, PageHeader, Popover, Segmented } from '@/components/ui';
 import { compactMoney, localYmd, shortDate } from '@/lib/format';
 import { teamBoards } from '@/lib/boards';
 import Board from '@/components/board/Board';
@@ -481,6 +481,7 @@ function DealRecord({ id }) {
             {editable && !won && canWin && <QuickAction icon={Trophy} label="Won" onClick={() => move(deal.id, WON)} />}
             {editable && !won && stage !== LOST && <QuickAction icon={XCircle} label="Lost" onClick={() => move(deal.id, LOST)} />}
             {company && <QuickAction icon={Building2} label="Company" href={`#/companies/${encodeURIComponent(company.id)}`} />}
+            {editable && !won && <MoreAction onDelete={() => setConfirm(true)} />}
           </>
         )} />
       <Panel title="About this deal">
@@ -500,9 +501,6 @@ function DealRecord({ id }) {
         {stage === LOST && deal.lostFrom && <Property label="Lost from" value={deal.lostFrom} readOnly />}
         {deal.createdAt && <Property label="Create date" value={shortDate(deal.createdAt.slice(0, 10))} readOnly />}
         {deal.closedAt && !isOpen(deal) && <Property label={stage === LOST ? 'Closed lost on' : 'Closed won on'} value={shortDate(deal.closedAt.slice(0, 10))} readOnly />}
-        {editable && !won && (
-          <button type="button" onClick={() => setConfirm(true)} className="mt-2 inline-flex h-9 items-center gap-1.5 rounded-full px-3 font-semibold text-rose-200 hover:bg-white/10">Delete deal</button>
-        )}
       </Panel>
     </>
   );
@@ -544,7 +542,7 @@ function DealRecord({ id }) {
 
   return (
     <RecordLayout back="#/pipeline" backLabel="Pipeline" left={left} right={right}>
-      <StageBar stage={stage} onMove={editable && !won ? (s) => move(deal.id, s) : null} />
+      <StageBar stage={stage} options={stageOptions} onMove={editable && !won ? (s) => move(deal.id, s) : null} />
       <div id="deal-activity" className="mt-5 flex flex-col gap-7 rounded-[24px] glass glass-rim p-5">
         <NextSteps target={{ dealId: deal.id }} />
         <Proposals deal={deal} onWin={canWin && !won ? () => move(deal.id, WON) : undefined} />
@@ -566,11 +564,45 @@ function DealRecord({ id }) {
   );
 }
 
-/** The deal's stages as a row of steps (HubSpot's stage bar); a click moves it there. */
-function StageBar({ stage, onMove }) {
-  const at = ALL_STAGES.indexOf(stage);
+/** More on a deal's record: Delete deal, out of the way (a confirm follows). */
+function MoreAction({ onDelete }) {
+  const [anchor, setAnchor] = useState(null);
+  const [open, setOpen] = useState(false);
   return (
-    <ol className="flex flex-wrap gap-1.5" aria-label="Deal stage">
+    <>
+      <button type="button" ref={setAnchor} onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-haspopup="menu"
+        className="flex w-[58px] flex-col items-center gap-1 rounded-xl py-1 hover:bg-white/5">
+        <span className="grid h-9 w-9 place-items-center rounded-full chip"><MoreHorizontal className="h-4 w-4" aria-hidden="true" /></span>
+        <span className="text-[11.5px] dim">More</span>
+      </button>
+      <Popover anchor={anchor} open={open} onClose={() => setOpen(false)} width={180} align="right">
+        <div role="menu" className="p-1.5">
+          <button type="button" role="menuitem" onClick={() => { setOpen(false); onDelete(); }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13.5px] font-semibold text-rose-200 hover:bg-white/10">
+            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />Delete deal
+          </button>
+        </div>
+      </Popover>
+    </>
+  );
+}
+
+/** The deal's stages as a row of steps (HubSpot's stage bar); a click moves it there. On a phone, one picker. */
+function StageBar({ stage, options, onMove }) {
+  const at = ALL_STAGES.indexOf(stage);
+  const probability = <><CalendarDays className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />Probability {Math.round(STAGE_PROBABILITY[stage] * 100)}%</>;
+  return (
+    <>
+    <div className="flex items-center gap-3 md:hidden">
+      <label className="flex min-w-0 flex-1 items-center gap-2">
+        <span className="text-[12.5px] dimmer">Stage</span>
+        <select className="field !h-9 min-w-0 flex-1 !py-0 font-semibold" value={stage} disabled={!onMove} onChange={(e) => onMove?.(e.target.value)} aria-label="Deal stage">
+          {(options || ALL_STAGES.map((s) => ({ value: s, label: s }))).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>
+      </label>
+      <span className="shrink-0 text-[12px] dimmer">{probability}</span>
+    </div>
+    <ol className="hidden flex-wrap gap-1.5 md:flex" aria-label="Deal stage">
       {ALL_STAGES.map((s, i) => {
         const current = s === stage;
         const passed = stage !== LOST && i < at && s !== LOST;
@@ -585,7 +617,8 @@ function StageBar({ stage, onMove }) {
           </li>
         );
       })}
-      <li className="ml-auto self-center text-[12px] dimmer"><CalendarDays className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />Probability {Math.round(STAGE_PROBABILITY[stage] * 100)}%</li>
+      <li className="ml-auto self-center text-[12px] dimmer">{probability}</li>
     </ol>
+    </>
   );
 }

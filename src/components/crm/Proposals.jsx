@@ -35,7 +35,7 @@ function ProposalRow({ p, extra = '' }) {
     <>
       <FileText className="h-4 w-4 shrink-0 dim" aria-hidden="true" />
       <span className="min-w-0 flex-1">
-        <span className="block truncate font-semibold">{p.title || 'Untitled proposal'}</span>
+        <span className="block line-clamp-2 break-words font-semibold leading-snug">{p.title || 'Untitled proposal'}</span>
         <span className="block text-[12.5px] dim">{[p.number, p.issuedOn && shortDate(p.issuedOn), extra, openedText(p)].filter(Boolean).join(' · ')}</span>
       </span>
       <span className="shrink-0 text-right">
@@ -125,7 +125,7 @@ export default function Proposals({ deal, onWin }) {
           Proposals made from it stay as they are.
         </ConfirmModal>
       </div>
-      {list.length === 0 && <p className="mt-1 dimmer">No proposals yet.</p>}
+      {list.length === 0 && !editable && <p className="mt-1 dimmer">No proposals yet.</p>}
       {list.length > 0 && (
         <ul className="mt-3 flex flex-col gap-2">
           {list.map((p) => (

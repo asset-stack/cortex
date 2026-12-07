@@ -164,17 +164,17 @@ export function SectionsEditor({ sections = [], onChange, readOnly }) {
         const on = open === s.id;
         return (
           <div key={s.id} className="rounded-2xl bg-white/[0.05] p-2">
-            <div className="flex items-center gap-1">
+            <div className="flex items-start gap-1">
               <button type="button" onClick={() => setOpen(on ? '' : s.id)} aria-expanded={on} className="min-w-0 flex-1 rounded-xl px-2 py-1.5 text-left hover:bg-white/5">
                 <span className="block truncate text-[11.5px] font-bold uppercase tracking-wider dimmer">{s.eyebrow || `Section ${i + 1}`}{s.pricing ? ' · pricing' : ''}</span>
-                <span className="block truncate font-semibold">{s.heading || 'No heading'}</span>
+                <span className="block line-clamp-2 break-words font-semibold leading-snug">{s.heading || 'No heading'}</span>
               </button>
               {!readOnly && (
-                <>
+                <span className="flex shrink-0 items-center pt-1">
                   <button type="button" aria-label={`Move ${s.heading || 'section'} up`} disabled={i === 0} onClick={() => move(i, -1)} className={ICON}><ChevronUp className="h-4 w-4" aria-hidden="true" /></button>
                   <button type="button" aria-label={`Move ${s.heading || 'section'} down`} disabled={i === sections.length - 1} onClick={() => move(i, 1)} className={ICON}><ChevronDown className="h-4 w-4" aria-hidden="true" /></button>
                   <button type="button" aria-label={`Remove ${s.heading || 'section'}`} onClick={() => onChange(sections.filter((x) => x !== s))} className={ICON}><Trash2 className="h-4 w-4" aria-hidden="true" /></button>
-                </>
+                </span>
               )}
             </div>
             {on && <div className="px-1 pb-1"><SectionFields s={s} readOnly={readOnly} onChange={(next) => change(i, next)} /></div>}

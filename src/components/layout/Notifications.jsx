@@ -16,6 +16,10 @@ import { cn } from '@/lib/cn';
 const ICONS = { followup: Handshake, waiting: FileClock, opened: Eye, mention: AtSign, handed: UserPlus, accepted: Check, update: MessageSquare, due: CalendarClock, overdue: AlarmClock, 'overdue-many': AlarmClock };
 // A proposal opens its deal, else its company.
 const proposalHref = (p) => (p.dealId ? `#/pipeline/${encodeURIComponent(p.dealId)}` : p.clientId ? `#/companies/${encodeURIComponent(p.clientId)}` : '#/pipeline');
+// The bell's tabs: what each shows. Tabs appear once there are two kinds to choose between.
+const FILTERS = [['all', 'All'], ['mentions', 'Mentions'], ['tasks', 'Tasks'], ['sales', 'Sales']];
+const KIND_FILTER = { mention: 'mentions', followup: 'sales', waiting: 'sales', opened: 'sales' };
+const inFilter = (n, f) => f === 'all' || (KIND_FILTER[n.kind] || 'tasks') === f;
 const snippet = (t) => { const s = String(t || '').replace(/\s+/g, ' ').trim(); return s.length > 90 ? `${s.slice(0, 88)}…` : s; };
 
 export function useNotifications(snoozes = {}) {
@@ -38,21 +42,29 @@ export default function Notifications({ className = '' }) {
   const users = useUsers();
   const snoozeKey = `deal-snooze:${state.me}`;
   const [snoozes, setSnoozes] = useState(() => liveSnoozes(readPref(snoozeKey, {}), localYmd()));
-  const snooze = (key) => {
-    const next = { ...liveSnoozes(snoozes, localYmd()), [key]: snoozeUntil(localYmd()) };
-    setSnoozes(next);
-    writePref(snoozeKey, next);
+  const [snoozed, setSnoozed] = useState(null); // { label, until, before }: the last snooze, to say so and undo it
+  const keep = (next) => { setSnoozes(next); writePref(snoozeKey, next); };
+  const snooze = (key, label) => {
+    const until = snoozeUntil(localYmd());
+    setSnoozed({ label, until, before: snoozes });
+    keep({ ...liveSnoozes(snoozes, localYmd()), [key]: until });
   };
-  const list = useNotifications(snoozes);
+  const undo = () => { if (snoozed) keep(snoozed.before); setSnoozed(null); };
+  const [filter, setFilter] = useState('all');
+  const all = useNotifications(snoozes);
+  const counts = Object.fromEntries(FILTERS.map(([k]) => [k, all.filter((n) => inFilter(n, k)).length]));
+  const list = all.filter((n) => inFilter(n, filter));
   const key = `notif-seen:${state.me}`;
   const [seen, setSeen] = useState(() => readPref(key, ''));
   const [shownSince, setShownSince] = useState(seen); // what was new when it opened stays marked while it's open
   const [anchor, setAnchor] = useState(null);
   const [open, setOpen] = useState(false);
-  const unread = unreadCount(list, seen);
+  const unread = unreadCount(all, seen);
   const toggle = () => {
     if (!open) {
       const now = new Date().toISOString();
+      setSnoozed(null);
+      setFilter('all');
       setShownSince(seen);
       setSeen(now);
       writePref(key, now);
@@ -86,7 +98,26 @@ export default function Notifications({ className = '' }) {
       </button>
       <Popover anchor={anchor} open={open} onClose={() => setOpen(false)} width={360} align="right">
         <div className="max-h-[min(70vh,560px)] overflow-y-auto scroll-thin p-2">
-          <div className="px-2 pb-1.5 pt-1 text-[13px] font-bold">Notifications</div>
+          <div className="flex items-center gap-2 px-2 pb-1.5 pt-1">
+            <span className="flex-1 text-[13px] font-bold">Notifications</span>
+            {all.some((n) => !shownSince || n.ts > shownSince) && (
+              <button type="button" onClick={() => setShownSince(new Date().toISOString())} className="rounded-full px-2 py-1 text-[12px] font-semibold dim hover:bg-white/10 hover:text-white">Mark all read</button>
+            )}
+          </div>
+          {FILTERS.filter(([k]) => k !== 'all' && counts[k]).length > 1 && (
+            <div role="group" aria-label="Show" className="flex gap-1 px-2 pb-2">
+              {FILTERS.filter(([k]) => k === 'all' || counts[k]).map(([k, label]) => (
+                <button key={k} type="button" aria-pressed={filter === k} onClick={() => setFilter(k)}
+                  className={cn('h-7 rounded-full px-2.5 text-[12px] font-semibold', filter === k ? 'chip-on' : 'chip')}>{label}</button>
+              ))}
+            </div>
+          )}
+          {snoozed && (
+            <div role="status" className="mx-2 mb-2 flex items-center gap-2 rounded-xl bg-white/10 px-2.5 py-2 text-[12.5px]">
+              <span className="min-w-0 flex-1">Snoozed <b>{snoozed.label}</b> until {shortDate(snoozed.until)}</span>
+              <button type="button" onClick={undo} className="shrink-0 rounded-full px-2 py-0.5 font-semibold underline hover:bg-white/10">Undo</button>
+            </div>
+          )}
           {!list.length && <p className="px-2 pb-2 dimmer">Nothing needs you.</p>}
           <ol className="flex flex-col">
             {list.map((n) => {
@@ -116,14 +147,14 @@ export default function Notifications({ className = '' }) {
                   {n.kind === 'followup' ? (
                     <div className="flex items-start gap-1">
                       <a href={`#/pipeline/${encodeURIComponent(n.deal.id)}`} onClick={() => setOpen(false)} className={cn(cls, 'min-w-0 flex-1')}>{body}</a>
-                      <button type="button" onClick={() => snooze(n.deal.id)} aria-label={`Snooze ${n.deal.name} for ${SNOOZE_DAYS} days`} title={`Snooze ${SNOOZE_DAYS} days`}
+                      <button type="button" onClick={() => snooze(n.deal.id, n.deal.name)} aria-label={`Snooze ${n.deal.name} for ${SNOOZE_DAYS} days`} title={`Snooze ${SNOOZE_DAYS} days`}
                         className="mt-2 grid h-8 w-8 shrink-0 place-items-center rounded-full dimmer hover:bg-white/10 hover:text-white"><BellOff className="h-3.5 w-3.5" aria-hidden="true" /></button>
                     </div>
                   )
                     : n.kind === 'waiting' ? (
                       <div className="flex items-start gap-1">
                         <a href={proposalHref(n.proposal)} onClick={() => setOpen(false)} className={cn(cls, 'min-w-0 flex-1')}>{body}</a>
-                        <button type="button" onClick={() => snooze(proposalSnoozeKey(n.proposal.id))} aria-label={`Snooze ${n.proposal.number} for ${SNOOZE_DAYS} days`} title={`Snooze ${SNOOZE_DAYS} days`}
+                        <button type="button" onClick={() => snooze(proposalSnoozeKey(n.proposal.id), n.proposal.number || 'the proposal')} aria-label={`Snooze ${n.proposal.number} for ${SNOOZE_DAYS} days`} title={`Snooze ${SNOOZE_DAYS} days`}
                           className="mt-2 grid h-8 w-8 shrink-0 place-items-center rounded-full dimmer hover:bg-white/10 hover:text-white"><BellOff className="h-3.5 w-3.5" aria-hidden="true" /></button>
                       </div>
                     )

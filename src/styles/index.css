@@ -194,3 +194,9 @@ select option { color: #111; }
   .task-row .task-name { flex-basis: auto; }
   .task-row .task-push { margin-left: 0; }
 }
+/* A row that scrolls sideways shows there's more by fading its edge (useEdgeFade sets data-fade: start, end or both). */
+.edge-fade[data-fade="end"] { mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); }
+.edge-fade[data-fade="start"] { mask-image: linear-gradient(to right, transparent, #000 36px); -webkit-mask-image: linear-gradient(to right, transparent, #000 36px); }
+.edge-fade[data-fade="both"] { mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent); -webkit-mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent); }
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }

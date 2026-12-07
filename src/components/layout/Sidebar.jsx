@@ -17,6 +17,7 @@ import { cn } from '@/lib/cn';
 import Logo from '@/components/Logo';
 import { openCommandBar } from '@/components/CommandBar';
 import Notifications from '@/components/layout/Notifications';
+import { useEdgeFade } from '@/lib/useEdgeFade';
 
 // Everything a page can link to, in nav order. `module` pages show only when the user can at least view that module
 // (src/lib/access.js); the former Admin board is part of Projects (shown as Operations §18–§28, Projects again §29).
@@ -304,6 +305,15 @@ export function MobileNav({ route: at, sub }) {
   const [adding, setAdding] = useState(false);
   // Keep the current board's chip in view in its scrolling row.
   const row = useRef(null);
+  const top = useRef(null);
+  const fadeTop = useEdgeFade();
+  const fadeRow = useEdgeFade();
+  // The same for the page's chip in the top row.
+  useEffect(() => {
+    const el = top.current?.querySelector('[aria-current="page"], .chip-on');
+    const r = top.current;
+    if (el && r && (el.offsetLeft < r.scrollLeft || el.offsetLeft + el.offsetWidth > r.scrollLeft + r.clientWidth)) r.scrollLeft = Math.max(0, el.offsetLeft - 16);
+  }, [route]);
   useEffect(() => {
     const el = row.current?.querySelector('[aria-current="page"]');
     const r = row.current;
@@ -313,10 +323,10 @@ export function MobileNav({ route: at, sub }) {
   return (
     <div className="glass md:hidden sticky top-0 z-20 rounded-b-[24px] px-4 py-3">
       <div className="flex items-center gap-2">
-        <nav className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto text-[13px]">
+        <nav ref={(el) => { top.current = el; fadeTop(el); }} aria-label="Pages" className="edge-fade no-scrollbar flex min-w-0 flex-1 gap-1.5 overflow-x-auto text-[13px]">
           {nav.map(({ id, label: l }) => (
             <a key={id} href={`#/${id}`} aria-current={route === id && !boards?.some((b) => b.id === current) ? 'page' : undefined}
-              className={cn('whitespace-nowrap rounded-full px-3 py-1.5', route === id ? 'chip-on font-semibold' : 'chip')}>{l}</a>
+              className={cn('shrink-0 whitespace-nowrap rounded-full px-3 py-1.5', route === id ? 'chip-on font-semibold' : 'chip')}>{l}</a>
           ))}
         </nav>
         <div className="flex shrink-0 items-center gap-1 dim">
@@ -328,7 +338,8 @@ export function MobileNav({ route: at, sub }) {
         </div>
       </div>
       {boards && (
-        <nav ref={row} aria-label={`${label} ${route === 'team' ? 'people' : 'boards'}`} className="relative mt-2 flex gap-1.5 overflow-x-auto text-[12.5px]">
+        <nav ref={(el) => { row.current = el; fadeRow(el); }} aria-label={`${label} ${route === 'team' ? 'people' : 'boards'}`}
+          className="edge-fade no-scrollbar relative mt-2 flex gap-1.5 overflow-x-auto text-[12.5px]">
           {boards.map((b) => (
             <a key={b.id} href={b.href} aria-current={b.id === current ? 'page' : undefined}
               className={cn('max-w-[220px] shrink-0 truncate whitespace-nowrap rounded-full px-3 py-1', b.id === current ? 'chip-on font-semibold' : 'chip')}>{b.title}</a>
