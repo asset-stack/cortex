@@ -574,22 +574,44 @@ await check('proposalModel: what the printed copy and the PDF show; the email to
   assert.deepEqual(proposalContacts(st, { contactIds: [], companyId: 'c1' }).map((c) => c.id), ['k1', 'k2'], 'else its company’s');
 });
 
-await check('proposalPdf: an A4 PDF with everything in the model; many lines flow onto more pages with page numbers', async () => {
+await check('proposalPdf: an A4 PDF titled for the proposal, with its title, items, totals and terms; many lines flow onto more pages, the item header on each', async () => {
   const m = proposalModel(proposalInput());
   const bytes = await proposalPdf(proposalInput());
   const doc = await PDFDocument.load(bytes, { updateMetadata: false });
-  assert.equal(doc.getPageCount(), 1);
+  assert.ok(doc.getPageCount() >= 2, 'a cover and a page');
   assert.equal(doc.getTitle(), 'Proposal P-2026-004');
-  const drawn = new Set((await pageTexts(bytes))[0]);
-  for (const t of [m.title, m.supplier.name, 'PREPARED FOR', m.preparedFor.name, m.preparedFor.attn, ...m.meta.flat(), m.heading, m.intro,
-    ...m.lines.flatMap((l) => [l.desc, l.qty, l.unit, l.amount]), ...m.totals.flat(), 'TERMS', m.terms, 'ACCEPTANCE', 'Name', 'Signature', 'Date']) {
-    assert.ok(drawn.has(t), `drawn: ${t}`);
+  const flat = (await pageTexts(bytes)).flat().join(' ');
+  for (const t of [m.heading, m.intro, ...m.lines.flatMap((l) => [l.desc, l.qty, l.unit, l.amount]), ...m.totals.flat(), ...m.terms.split('\n')]) {
+    assert.ok(flat.includes(t), `drawn: ${t}`);
   }
   const many = proposalInput({ items: Array.from({ length: 60 }, (_, i) => ({ id: `i${i}`, desc: `Line ${i + 1}`, qty: 1, unit: 10 })) });
   const pages = await pageTexts(await proposalPdf(many));
-  assert.ok(pages.length >= 2);
-  pages.forEach((pg, i) => { assert.ok(pg.includes('Description'), 'header on every page'); assert.ok(pg.includes(`Page ${i + 1} of ${pages.length}`)); });
+  assert.ok(pages.length >= 3);
+  const withItems = pages.filter((pg) => pg.some((t) => /^Line \d+$/.test(t)));
+  withItems.forEach((pg) => assert.ok(pg.join('').replace(/\s/g, '').includes('ITEM'), 'header on every page of items'));
   assert.ok(pages.flat().includes('Line 60'));
+});
+
+await check('proposalPdf, designed: a cover and a page per section with their text, figures, cards, ticks and the pricing; long tables flow on', async () => {
+  const input = proposalInput({ status: 'sent', cover: { headline: 'One live record for every asset', subtitle: 'For around 1,200 assets.', stats: [{ value: '1,200', label: 'assets' }], partner: 'Partner', contact: 'Sam · sam@example.com' },
+    sections: [
+      { eyebrow: 'Executive summary', heading: 'Every asset on one platform', lead: 'A lead.', body: 'Body text.', stats: [{ value: 'Included', label: 'onboarding' }], cardsTitle: 'At a glance', layout: 'boxes', cards: [{ label: 'Licence', title: '$20 per asset' }] },
+      { eyebrow: 'Rollout', heading: 'Proven first', layout: 'stages', cards: [{ label: 'Now', title: 'Sandbox', text: 'One\nTwo', tag: 'Free' }, { label: 'Q1', title: 'Pilot', highlight: true }], note: 'A callout.' },
+      { eyebrow: 'Included', heading: 'No fees', tone: 'blue', table: { head: ['Item', 'Year 1', 'Year 2'], rows: Array.from({ length: 30 }, (_, i) => [`Thing ${i + 1}`, '✓', '–']) }, pricing: true },
+    ] });
+  const pages = await pageTexts(await proposalPdf(input));
+  const all = pages.flat().join(' ');
+  const squashed = all.replace(/\s+/g, ''); // letter-spaced labels are drawn a character at a time
+  assert.ok(pages.length >= 5, `pages: ${pages.length}`);
+  for (const t of ['PREPAREDFOREXAMPLEWATER', 'EXECUTIVESUMMARY', 'FREE']) assert.ok(squashed.includes(t), `drawn: ${t}`);
+  for (const t of ['ONE LIVE RECORD FOR EVERY ASSET', '1,200', 'Every asset on one platform', 'A lead.', 'Body text.', 'Included', '$20 per asset',
+    'Sandbox', 'One', 'Two', 'A callout.', 'No fees', 'Thing 30', 'What the subscription covers', 'Platform subscription', 'Total (inc GST)', 'Sam · sam@example.com']) {
+    assert.ok(all.includes(t), `drawn: ${t}`);
+  }
+  assert.ok(!all.includes('✓'), 'ticks are drawn, not typed');
+  // An old proposal with no document still makes a PDF: its cover and the pricing.
+  const old = await pageTexts(await proposalPdf(proposalInput()));
+  assert.ok(old.flat().join(' ').includes('Total (inc GST)'));
 });
 
 await check('sendProposalEmail: the PDF attached through google/send; nothing sent without a recipient', async () => {

@@ -1,19 +1,21 @@
-// Proposals on a deal (0024, docs/PHASE2.md §48): drafted, printed (Print / PDF, the invoice's print sheet) and marked
-// Sent / Accepted / Declined in Cortex. Pipeline view reads them, Pipeline edit writes them (the store's
+// Proposals on a deal (0024, docs/PHASE2.md §48): drafted, previewed and downloaded as AssetStack's designed PDF (§61:
+// a cover and sections, src/lib/proposalPdf.js), emailed (admins, §49) and marked Sent / Accepted / Declined in Cortex.
+// Started from AssetStack's standard document or a proposal template (§62), and saved as one. Pipeline view reads them, Pipeline edit writes them (the store's
 // editing('pipeline') ⇄ 0024's policies). Marking one Sent moves its open deal to Proposal sent at the proposal's
 // ex-GST total (statusChange in src/lib/proposals.js).
-import { Fragment, useEffect, useRef, useState } from 'react';
-import { Copy, Download, FileText, Paperclip, Plus, Printer, Send, Trash2, Trophy, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { BookmarkPlus, Copy, Download, Eye, FileText, Paperclip, Plus, Send, Trash2, Trophy, X } from 'lucide-react';
 import { useStore } from '@/data/store';
 import { useAccess } from '@/lib/access';
-import { ConfirmModal, Drawer, Modal } from '@/components/ui';
+import { ConfirmModal, Drawer, Modal, Popover } from '@/components/ui';
+import { CoverEditor, SectionsEditor } from '@/components/crm/ProposalDoc';
+import { coverEyebrow, docFrom } from '@/lib/proposalDoc';
 import { Labelled, MODAL_FORM } from '@/pages/clients/shared';
 import { makeProposalPdf } from '@/integrations/google';
 import { isEmail } from '@/lib/taxInvoice';
-import { printCard } from '@/pages/clients/invoice';
 import { companyIdOf, findCompany } from '@/lib/companies';
 import { companyDeals } from '@/lib/crm';
-import { PROPOSAL_LIMITS, PROPOSAL_STATUS, proposalContacts, proposalEmail, proposalModel, proposalTotals, proposalsOf, proposalsOfCompany } from '@/lib/proposals';
+import { PROPOSAL_LIMITS, PROPOSAL_STATUS, TEMPLATE_NAME_MAX, proposalContacts, proposalEmail, proposalModel, proposalTotals, proposalsOf, proposalsOfCompany } from '@/lib/proposals';
 import { money2, shortDate } from '@/lib/format';
 import { cn } from '@/lib/cn';
 
@@ -73,16 +75,42 @@ export default function Proposals({ deal, onWin }) {
   const { state, actions, missing } = useStore();
   const access = useAccess();
   const [openId, setOpenId] = useState('');
+  const [anchor, setAnchor] = useState(null);
+  const [picking, setPicking] = useState(false);
+  const [removing, setRemoving] = useState(null);
   if (missing.includes('proposals') || !access.canView('pipeline')) return null;
   const editable = access.canEdit('pipeline');
   const list = proposalsOf(state, deal.id);
   const open = list.find((p) => p.id === openId);
-  const create = () => { const id = actions.addProposal(deal.id); if (id) setOpenId(id); };
+  const templates = missing.includes('proposal_templates') ? [] : state.proposalTemplates || [];
+  const create = (templateId = '') => { setPicking(false); const id = actions.addProposal(deal.id, templateId); if (id) setOpenId(id); };
   return (
     <section>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-bold">Proposals{list.length > 0 && <span className="ml-1.5 dimmer font-semibold">({list.length})</span>}</h3>
-        {editable && <button type="button" onClick={create} className={BTN}><Plus className="h-3.5 w-3.5" aria-hidden="true" />New proposal</button>}
+        {editable && (
+          <button type="button" ref={setAnchor} aria-expanded={templates.length ? picking : undefined}
+            onClick={() => (templates.length ? setPicking((o) => !o) : create())} className={BTN}>
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />New proposal
+          </button>
+        )}
+        <Popover anchor={anchor} open={picking} onClose={() => setPicking(false)} width={280} align="right">
+          <div className="flex flex-col p-1.5">
+            <div className="px-2.5 pb-1 pt-1.5 text-[12px] dimmer">Start from</div>
+            <button type="button" onClick={() => create()} className="rounded-lg px-2.5 py-2 text-left text-[13.5px] font-semibold hover:bg-white/10">Standard</button>
+            {templates.map((t) => (
+              <div key={t.id} className="flex items-center gap-1">
+                <button type="button" onClick={() => create(t.id)} className="min-w-0 flex-1 truncate rounded-lg px-2.5 py-2 text-left text-[13.5px] font-semibold hover:bg-white/10">{t.name}</button>
+                <button type="button" aria-label={`Delete template ${t.name}`} onClick={() => setRemoving(t)}
+                  className="grid h-8 w-8 shrink-0 place-items-center rounded-full dimmer hover:bg-white/10 hover:text-white"><Trash2 className="h-3.5 w-3.5" aria-hidden="true" /></button>
+              </div>
+            ))}
+          </div>
+        </Popover>
+        <ConfirmModal open={Boolean(removing)} onClose={() => setRemoving(null)} title={`Delete the template ${removing?.name || ''}?`}
+          onConfirm={() => { actions.removeProposalTemplate(removing.id); setRemoving(null); }}>
+          Proposals made from it stay as they are.
+        </ConfirmModal>
       </div>
       {list.length === 0 && <p className="mt-1 dimmer">No proposals yet.</p>}
       {list.length > 0 && (
@@ -105,26 +133,49 @@ export default function Proposals({ deal, onWin }) {
 const numText = (v) => (v === 0 || v ? String(v) : '');
 
 function ProposalEditor({ p, deal, editable, onWin, onRemoved, onOpen }) {
-  const { state, actions } = useStore();
-  const ref = useRef(null);
-  const [draft, setDraft] = useState(() => ({ ...p, items: p.items.map((x) => ({ ...x, qty: numText(x.qty), unit: numText(x.unit) })) }));
+  const { state, actions, missing } = useStore();
+  // The document (cover and sections, §61) once 0027 has run; before it, the details only.
+  const docReady = !missing.includes('proposals#columns');
+  const [tab, setTab] = useState('details');
+  const [draft, setDraft] = useState(() => ({
+    ...p, cover: p.cover || {}, sections: p.sections || [], items: p.items.map((x) => ({ ...x, qty: numText(x.qty), unit: numText(x.unit) })),
+  }));
+  const [naming, setNaming] = useState(null); // the template name being typed, or null
+  const [saved, setSaved] = useState('');
   const [confirm, setConfirm] = useState(false);
   useEffect(() => { setDraft((d) => ({ ...d, status: p.status, sentAt: p.sentAt, decidedAt: p.decidedAt })); }, [p.status, p.sentAt, p.decidedAt]);
   const readOnly = !editable;
   const set = (k) => (e) => setDraft((d) => ({ ...d, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
   const setItem = (id, k) => (e) => setDraft((d) => ({ ...d, items: d.items.map((x) => (x.id === id ? { ...x, [k]: e.target.value } : x)) }));
   const fields = ['title', 'number', 'issuedOn', 'validUntil', 'intro', 'terms', 'gst'];
+  const docFields = docReady ? ['cover', 'sections'] : [];
   const dirty = fields.some((k) => draft[k] !== p[k])
+    || docFields.some((k) => JSON.stringify(draft[k]) !== JSON.stringify(p[k] || (k === 'cover' ? {} : [])))
     || JSON.stringify(draft.items.map((x) => [x.id, x.desc, Number(x.qty || 0), Number(x.unit || 0)]))
       !== JSON.stringify(p.items.map((x) => [x.id, x.desc, Number(x.qty || 0), Number(x.unit || 0)]));
-  const save = () => (dirty ? actions.updateProposal(p.id, Object.fromEntries([...fields, 'items'].map((k) => [k, draft[k]]))) !== false : true);
+  const save = () => (dirty ? actions.updateProposal(p.id, Object.fromEntries([...fields, ...docFields, 'items'].map((k) => [k, draft[k]]))) !== false : true);
+  const saveTemplate = () => {
+    if (!naming?.trim() || !save()) return;
+    if (actions.saveProposalTemplate(p.id, naming)) { setSaved(naming.trim()); setNaming(null); }
+  };
+  const templatesReady = docReady && !missing.includes('proposal_templates');
   // Leaving the editor (or printing, or changing status) saves what's typed.
   const latest = useRef(save);
   latest.current = save;
   useEffect(() => () => { if (editable) latest.current(); }, [editable]);
   const t = proposalTotals({ ...draft, items: draft.items.map((x) => ({ ...x, qty: x.qty === '' ? 1 : x.qty })) });
   const status = (s) => { if (save()) actions.setProposalStatus(p.id, s); };
-  const print = () => { if (editable) save(); printCard(ref.current); };
+  // Preview: the PDF in a new tab (the same file PDF downloads and Email attaches).
+  const preview = async () => {
+    if (editable) save();
+    setPdfError('');
+    const tab = window.open('', '_blank');
+    const pdf = await makeProposalPdf(input);
+    if (!pdf.ok) { tab?.close(); setPdfError(pdf.error); return; }
+    const href = URL.createObjectURL(new Blob([pdf.bytes], { type: 'application/pdf' }));
+    if (tab) tab.location.href = href; else window.open(href, '_blank');
+    setTimeout(() => URL.revokeObjectURL(href), 300_000);
+  };
   const access = useAccess();
   const [emailing, setEmailing] = useState(false);
   const [pdfError, setPdfError] = useState('');
@@ -146,15 +197,15 @@ function ProposalEditor({ p, deal, editable, onWin, onRemoved, onOpen }) {
   const field = 'field';
 
   return (
-    <div ref={ref} className="invoice-card">
-      <div className="no-print flex flex-col gap-4">
+    <div>
+      <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center gap-2">
           <ProposalPill status={p.status} />
           <span className="text-[12.5px] dim">
             {[p.sentAt && `Sent ${shortDate(p.sentAt.slice(0, 10))}`, p.decidedAt && `${PROPOSAL_STATUS[p.status]?.label} ${shortDate(p.decidedAt.slice(0, 10))}`].filter(Boolean).join(' · ')}
           </span>
           <span className="ml-auto flex flex-wrap gap-2">
-            <button type="button" onClick={print} className={BTN}><Printer className="h-3.5 w-3.5" aria-hidden="true" />Print</button>
+            <button type="button" onClick={preview} className={BTN}><Eye className="h-3.5 w-3.5" aria-hidden="true" />Preview</button>
             <button type="button" onClick={download} className={BTN}><Download className="h-3.5 w-3.5" aria-hidden="true" />PDF</button>
             {access.isAdmin && (
               <button type="button" onClick={() => { if (save()) setEmailing(true); }} className={BTN}><Send className="h-3.5 w-3.5" aria-hidden="true" />Email</button>
@@ -177,6 +228,27 @@ function ProposalEditor({ p, deal, editable, onWin, onRemoved, onOpen }) {
           </div>
         )}
 
+        {docReady && (
+          <div role="tablist" aria-label="Proposal" className="flex gap-1 border-b border-white/15">
+            {[['details', 'Details'], ['cover', 'Cover'], ['sections', `Sections (${draft.sections.length})`]].map(([k, label]) => (
+              <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
+                className={cn('-mb-px rounded-t-xl border-b-2 px-3.5 py-2 text-[13.5px] font-semibold', tab === k ? 'border-white text-white' : 'border-transparent dim hover:text-white')}>{label}</button>
+            ))}
+          </div>
+        )}
+        {docReady && tab === 'cover' && (
+          <CoverEditor cover={draft.cover} readOnly={readOnly} autoEyebrow={coverEyebrow({}, draft.issuedOn)} onChange={(cover) => setDraft((d) => ({ ...d, cover }))} />
+        )}
+        {docReady && tab === 'sections' && (
+          <>
+            {!draft.sections.length && !readOnly && (
+              <button type="button" onClick={() => setDraft((d) => ({ ...d, ...docFrom(null, () => `s-${Math.random().toString(36).slice(2, 10)}`), cover: Object.keys(d.cover || {}).length ? d.cover : docFrom(null).cover }))}
+                className={cn(BTN, 'self-start')}>Start from the standard document</button>
+            )}
+            <SectionsEditor sections={draft.sections} readOnly={readOnly} onChange={(sections) => setDraft((d) => ({ ...d, sections }))} />
+          </>
+        )}
+        {(!docReady || tab === 'details') && (<>
         <label className="block">
           <span className="mb-1 block text-[12.5px] dim">Title</span>
           <input className={field} value={draft.title} maxLength={PROPOSAL_LIMITS.title} onChange={set('title')} readOnly={readOnly} />
@@ -241,6 +313,7 @@ function ProposalEditor({ p, deal, editable, onWin, onRemoved, onOpen }) {
           <span className="mb-1 block text-[12.5px] dim">Terms</span>
           <textarea className={cn(field, 'min-h-[96px]')} value={draft.terms} maxLength={PROPOSAL_LIMITS.terms} onChange={set('terms')} readOnly={readOnly} />
         </label>
+        </>)}
 
         {editable && (
           <div className="flex flex-wrap items-center gap-2">
@@ -248,73 +321,28 @@ function ProposalEditor({ p, deal, editable, onWin, onRemoved, onOpen }) {
             <button type="button" onClick={() => { save(); const id = actions.duplicateProposal(p.id); if (id) onOpen(id); }} className={BTN}>
               <Copy className="h-3.5 w-3.5" aria-hidden="true" />Duplicate
             </button>
+            {templatesReady && naming === null && (
+              <button type="button" onClick={() => { setSaved(''); setNaming(draft.title.replace(/^AssetStack for /, '')); }} className={BTN}>
+                <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />Save as template
+              </button>
+            )}
             <button type="button" onClick={() => setConfirm(true)} className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-full px-3 font-semibold text-rose-200 hover:bg-white/10">
               <Trash2 className="h-4 w-4" aria-hidden="true" />Delete
             </button>
           </div>
         )}
       </div>
-      <PrintedProposal m={proposalModel(input)} />
+      {naming !== null && (
+        <form onSubmit={(e) => { e.preventDefault(); saveTemplate(); }} className="mt-3 flex flex-wrap items-center gap-2 rounded-2xl bg-white/[0.06] p-3">
+          <input className="field min-w-0 flex-1" autoFocus aria-label="Template name" placeholder="Template name" value={naming} maxLength={TEMPLATE_NAME_MAX} onChange={(e) => setNaming(e.target.value)} />
+          <button type="submit" disabled={!naming.trim()} className="btn-primary inline-flex h-9 items-center rounded-full px-4 text-[13px] font-semibold disabled:opacity-50">Save template</button>
+          <button type="button" onClick={() => setNaming(null)} className={BTN}>Cancel</button>
+        </form>
+      )}
+      {saved && <p role="status" className="mt-2 text-[12.5px] text-emerald-200">Saved as the template “{saved}”. New proposal offers it.</p>}
       {emailing && <SendProposal p={p} input={input} onClose={() => setEmailing(false)} />}
       <ConfirmModal open={confirm} onClose={() => setConfirm(false)} title={`Delete ${p.number || 'this proposal'}?`}
         onConfirm={() => { latest.current = () => true; actions.removeProposal(p.id); setConfirm(false); onRemoved(); }} />
-    </div>
-  );
-}
-
-/** The printed copy: hidden on screen, shown only by its own Print (html.printing-invoice, as an invoice). From
- *  proposalModel(), as the PDF is. */
-function PrintedProposal({ m }) {
-  return (
-    <div className="tax-invoice hidden">
-      <header className="ti-row">
-        <h1>{m.title}</h1>
-        <div className="ti-supplier">
-          <div className="ti-name">{m.supplier.name}</div>
-          {m.supplier.abn && <div>{m.supplier.abn}</div>}
-          {m.supplier.address && <div className="ti-pre">{m.supplier.address}</div>}
-          {m.supplier.contact && <div>{m.supplier.contact}</div>}
-        </div>
-      </header>
-      <section className="ti-row ti-parties">
-        <div>
-          <h2>Prepared for</h2>
-          <div className="ti-name">{m.preparedFor.name}</div>
-          {m.preparedFor.attn && <div>{m.preparedFor.attn}</div>}
-        </div>
-        <dl className="ti-meta">
-          {m.meta.map(([k, v]) => <Fragment key={k}><dt>{k}</dt><dd>{v}</dd></Fragment>)}
-        </dl>
-      </section>
-      {m.heading && <div className="ti-heading">{m.heading}</div>}
-      {m.intro && <p className="ti-block">{m.intro}</p>}
-      <table className="ti-lines">
-        <thead>
-          <tr><th>Description</th><th className="num">Qty</th><th className="num">Unit price (ex GST)</th><th className="num">Amount (ex GST)</th></tr>
-        </thead>
-        <tbody>
-          {m.lines.map((l, i) => (
-            <tr key={i}><td className="ti-pre">{l.desc}</td><td className="num">{l.qty}</td><td className="num">{l.unit}</td><td className="num">{l.amount}</td></tr>
-          ))}
-        </tbody>
-      </table>
-      <table className="ti-totals">
-        <tbody>
-          {m.totals.map(([k, v], i) => (
-            <tr key={k} className={i === m.totals.length - 1 ? 'ti-total' : undefined}><th>{k}</th><td className="num">{v}</td></tr>
-          ))}
-        </tbody>
-      </table>
-      {m.terms && (
-        <section className="ti-pay">
-          <h2>Terms</h2>
-          <p className="ti-block" style={{ marginTop: 0 }}>{m.terms}</p>
-        </section>
-      )}
-      <section className="ti-pay">
-        <h2>Acceptance</h2>
-        <div className="ti-sign"><div>Name</div><div>Signature</div><div>Date</div></div>
-      </section>
     </div>
   );
 }

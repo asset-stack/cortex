@@ -339,3 +339,28 @@ export function itemOfTodo(state, todo, { viewer = state?.me } = {}) {
   }
   return null;
 }
+
+export const LOAD_WEEKS = 4;
+/**
+ * Workload by week (§59): someone's open tasks (prioritiesFor rows on team boards) by when they're due: overdue, this
+ * week (Monday to Sunday, from `today`), the next three weeks, later, and no due date. → { overdue, weeks: [n × 4],
+ * later, none, total, urgent }
+ */
+export function weeklyLoad(rows, today) {
+  const out = { overdue: 0, weeks: Array(LOAD_WEEKS).fill(0), later: 0, none: 0, total: 0, urgent: 0 };
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(today || ''));
+  if (!m) return out;
+  const t = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const monday = t - ((new Date(t).getUTCDay() + 6) % 7) * 86400000;
+  (rows || []).filter((r) => hasOwner(r.board)).forEach((r) => {
+    out.total += 1;
+    if (r.priority === 'Urgent') out.urgent += 1;
+    const d = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(r.due || ''));
+    if (!d) { out.none += 1; return; }
+    const at = Date.UTC(Number(d[1]), Number(d[2]) - 1, Number(d[3]));
+    if (at < t) { out.overdue += 1; return; }
+    const w = Math.floor((at - monday) / (7 * 86400000));
+    if (w < LOAD_WEEKS) out.weeks[w] += 1; else out.later += 1;
+  });
+  return out;
+}

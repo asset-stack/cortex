@@ -145,7 +145,11 @@ const COLUMNS = {
   list_views: { id: 'id', user_id: 'fk', list: t, name: t, config: 'json', position: 'int', created_at: 'ts' },
   proposals: {
     id: 'id', deal_id: 'fk', client_id: 'fk', number: t, title: t, status: t, issued_on: 'date', valid_until: 'date', intro: t, terms: t,
-    items: 'json', gst: 'bool', created_by: 'fk', sent_at: 'ts', decided_at: 'ts', created_at: 'ts',
+    items: 'json', gst: 'bool', created_by: 'fk', sent_at: 'ts', decided_at: 'ts', created_at: 'ts', cover: 'json', sections: 'json',
+  },
+  // Proposal templates (0027, §62): Pipeline view reads, edit writes.
+  proposal_templates: {
+    id: 'id', name: t, title: t, intro: t, terms: t, items: 'json', gst: 'bool', cover: 'json', sections: 'json', created_by: 'fk', created_at: 'ts',
   },
   // Automation rules (0021, §35): everyone reads, admins write.
   automation_rules: {
@@ -181,6 +185,8 @@ export const CRM_0018 = {
     client_contacts: ['owner_id', 'lead_status', 'created_at'],
   },
 };
+// Proposals as documents (0027, §61): their cover and sections.
+export const DOC_0027 = { file: '0027_proposal_docs.sql', columns: { proposals: ['cover', 'sections'] } };
 export const columnsKey = (table) => `${table}#columns`;
 /** A table's serverColumns not there yet (their migration, `serverSince`, hasn't run): `<table>#server` in missing. */
 export const serverKey = (table) => `${table}#server`;
@@ -220,7 +226,8 @@ export const TABLES = [
   { name: 'my_list', key: byId, since: '0017_my_list.sql' }, // after profiles; the database has only your own rows
   { name: 'list_views', key: byId, since: '0024_crm_more.sql' }, // the same: your own views only (§47)
   // After deals and clients (§48).
-  { name: 'proposals', key: byId, since: '0024_crm_more.sql', setNull: { deal_id: 'deals', client_id: 'clients' } },
+  { name: 'proposals', key: byId, since: '0024_crm_more.sql', setNull: { deal_id: 'deals', client_id: 'clients' }, columnsSince: DOC_0027 },
+  { name: 'proposal_templates', key: byId, since: '0027_proposal_docs.sql' },
   // After profiles, clients, client_contacts and deals; the database has only your own rows.
   { name: 'inbox_suggestions', key: byId, since: '0020_inbox.sql' },
   { name: 'automation_rules', key: byId, since: '0021_rules.sql' },
@@ -479,6 +486,12 @@ export function flatten(state) {
     id: x.id, deal_id: x.dealId || null, client_id: x.clientId || null, number: x.number, title: x.title, status: x.status || 'draft',
     issued_on: x.issuedOn || null, valid_until: x.validUntil || null, intro: x.intro, terms: x.terms, items: x.items || [], gst: x.gst !== false,
     created_by: x.createdBy || null, sent_at: x.sentAt || null, decided_at: x.decidedAt || null, created_at: x.createdAt || null,
+    cover: x.cover && typeof x.cover === 'object' && !Array.isArray(x.cover) ? x.cover : {}, sections: Array.isArray(x.sections) ? x.sections : [],
+  }));
+  (state.proposalTemplates || []).forEach((x) => put('proposal_templates', {
+    id: x.id, name: x.name, title: x.title, intro: x.intro, terms: x.terms, items: x.items || [], gst: x.gst !== false,
+    cover: x.cover && typeof x.cover === 'object' && !Array.isArray(x.cover) ? x.cover : {}, sections: Array.isArray(x.sections) ? x.sections : [],
+    created_by: x.createdBy || null, created_at: x.createdAt || null,
   }));
   (state.rules || []).forEach((r, i) => put('automation_rules', {
     id: r.id, name: r.name, trigger: r.trigger, match: r.match, source_board: r.sourceBoard, board_id: r.boardId, task: r.task, owner: r.owner,
@@ -696,6 +709,12 @@ export function assemble(rowsByTable, { me } = {}) {
       issuedOn: x.issued_on ?? '', validUntil: x.valid_until ?? '', intro: x.intro ?? '', terms: x.terms ?? '',
       items: Array.isArray(x.items) ? x.items : [], gst: x.gst !== false, createdBy: x.created_by ?? '', sentAt: x.sent_at ?? '',
       decidedAt: x.decided_at ?? '', createdAt: x.created_at ?? '',
+      cover: x.cover && typeof x.cover === 'object' && !Array.isArray(x.cover) ? x.cover : {}, sections: Array.isArray(x.sections) ? x.sections : [],
+    })),
+    proposalTemplates: all('proposal_templates').sort((a, b) => cmp(a.name || '', b.name || '') || cmp(a.id, b.id)).map((x) => ({
+      id: x.id, name: x.name ?? '', title: x.title ?? '', intro: x.intro ?? '', terms: x.terms ?? '', items: Array.isArray(x.items) ? x.items : [],
+      gst: x.gst !== false, cover: x.cover && typeof x.cover === 'object' && !Array.isArray(x.cover) ? x.cover : {},
+      sections: Array.isArray(x.sections) ? x.sections : [], createdBy: x.created_by ?? '', createdAt: x.created_at ?? '',
     })),
     // By day, then start time (all-day first).
     calendarEvents: all('calendar_events').sort((a, b) => cmp(a.day || '', b.day || '') || cmp(a.starts_at || '', b.starts_at || '')

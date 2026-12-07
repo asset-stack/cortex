@@ -6,6 +6,7 @@
 //   accepted  a task you handed someone that they accepted
 //   update    an update on a task you own, by someone else (one that @names you is a mention instead)
 //   due       your open task due today            overdue   your open task due before today (more than three: one line)
+//   followup  a deal of yours with no activity for two weeks (given: followUps(), §60), new at the start of your day
 import { canViewBoard } from './access.js';
 import { dueKey, isWaiting, ownerOf } from './work.js';
 import { mentionedUserIds } from './mentionText.js';
@@ -22,11 +23,14 @@ const ymd = (v) => (/^\d{4}-\d{2}-\d{2}/.test(str(v)) ? str(v).slice(0, 10) : ''
  * `mentions`: the person's mentions (mentionsOf()). `today`: their day; due and overdue count as new at its start
  * (`todayTs`), so they come back once a day while they last.
  */
-export function notificationsFor(state, personId, { mentions = [], today = '', todayTs = '', now = Date.now() } = {}) {
+export function notificationsFor(state, personId, { mentions = [], followups = [], today = '', todayTs = '', now = Date.now() } = {}) {
   if (!personId) return [];
   const since = new Date(now - NOTIFY_DAYS * 86400000).toISOString();
   const out = mentions.map((m) => ({
     id: `m:${m.id}`, kind: 'mention', ts: str(m.ts), user: m.user || '', text: str(m.text), board: m.board || null, item: m.item || null, channel: m.channel || '',
+  }));
+  followups.forEach((f) => out.push({
+    id: `f:${f.deal.id}:${today}`, kind: 'followup', ts: str(todayTs), user: '', text: String(f.days), board: null, item: null, channel: '', deal: f.deal,
   }));
   (state?.boards || []).filter((b) => canViewBoard(state, b, personId)).forEach((board) => board.groups.forEach((g) => g.items.forEach((item) => {
     const v = item.values || {};

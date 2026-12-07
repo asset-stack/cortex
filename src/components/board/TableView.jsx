@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Check, ChevronDown, GripVertical, MessageCircle, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronDown, GripVertical, MessageCircle, MoreHorizontal, Pencil, Plus, Repeat, Trash2 } from 'lucide-react';
 import { useStore } from '@/data/store';
 import { DEPARTMENTS, MODULE_LABELS, departmentOf, findBoard, keyMovePlace, usedColumns } from '@/lib/boards';
 import { alsoOf, isWaiting, taggable } from '@/lib/work';
 import { itemWord } from '@/data/boards';
 import useTaskDrag from './useTaskDrag';
 import TagsEditor from './TagsEditor';
+import { cleanRepeat, repeatLabel } from '@/lib/repeat';
 import { ClientPicker, ConfirmModal, DealPicker, InlineRename, LabelPicker, OwnerPicker, PeoplePicker, Popover } from '@/components/ui';
 import { shortDate } from '@/lib/format';
 import { cn } from '@/lib/cn';
@@ -284,6 +285,9 @@ export default function TableView({ boardId, schema, groups, onOpen, onAdd, read
                                   <button ref={keep(tKey)} type="button" onClick={() => onOpen(it.id)} onKeyDown={(e) => keyMove(e, it)}
                                     aria-keyshortcuts={canKeyMove ? 'Alt+ArrowUp Alt+ArrowDown' : undefined} title={canKeyMove ? 'Alt+↑ / Alt+↓ to move' : undefined}
                                     className={cn('text-left font-semibold hover:underline', it.done && 'line-through opacity-60')}>{name}</button>
+                                  {cleanRepeat(it.values.repeat) && (
+                                    <Repeat className="ml-1.5 inline h-3.5 w-3.5 align-[-2px] dimmer" aria-label={repeatLabel(it.values.repeat)} role="img" />
+                                  )}
                                   {it.subtasks.length > 0 && <span className="ml-2 text-[11.5px] dimmer tnum">{it.subtasks.filter((s) => s.done).length}/{it.subtasks.length}</span>}
                                 </>
                               )}

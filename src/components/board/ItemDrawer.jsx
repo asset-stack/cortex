@@ -1,3 +1,4 @@
+import { REPEATS, cleanRepeat, repeatKey, repeatLabel } from '@/lib/repeat';
 import TagsEditor from './TagsEditor';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Pencil, Trash2, X } from 'lucide-react';
@@ -132,6 +133,17 @@ export default function ItemDrawer({ boardId, schema, itemId, onClose, readOnly 
                 )}
               </div>
             ))}
+            {(!readOnly || cleanRepeat(item.values.repeat)) && (
+              <label className="flex min-w-0 flex-col gap-1.5">
+                <span className="text-[12px] dimmer">Repeats</span>
+                {readOnly ? <span className="py-1.5">{repeatLabel(item.values.repeat)}</span> : (
+                  <select className="field !py-1.5" value={repeatKey(item.values.repeat)}
+                    onChange={(e) => actions.updateItem(boardId, item.id, { values: { repeat: cleanRepeat(e.target.value), repeatedTo: '' } })}>
+                    {REPEATS.map((r) => <option key={r.key} value={r.key}>{r.label}</option>)}
+                  </select>
+                )}
+              </label>
+            )}
             {!readOnly && boards.length > 1 && (
               <label className="flex min-w-0 flex-col gap-1.5">
                 <span className="text-[12px] dimmer">Board</span>

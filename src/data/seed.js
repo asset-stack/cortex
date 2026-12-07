@@ -917,6 +917,7 @@ function crmMoreDemo(data) {
 // §52 in the demo, once: tags on a few tasks across departments ("Video" on Marketing, Projects and Clients tasks).
 function tagsDemo(data) {
   data.taskOrders ??= []; // 0026 (§55): personal task orders, none to start
+  data.proposalTemplates ??= []; // 0027 (§62): proposal templates, none to start
   if (data.tagsSeeded) return;
   data.tagsSeeded = true;
   const want = {

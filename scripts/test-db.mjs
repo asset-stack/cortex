@@ -54,6 +54,7 @@ const migration23 = await readFile(new URL('supabase/migrations/0023_deal_stage_
 const migration24 = await readFile(new URL('supabase/migrations/0024_crm_more.sql', root), 'utf8');
 const migration25 = await readFile(new URL('supabase/migrations/0025_task_templates.sql', root), 'utf8');
 const migration26 = await readFile(new URL('supabase/migrations/0026_task_order_moves.sql', root), 'utf8');
+const migration27 = await readFile(new URL('supabase/migrations/0027_proposal_docs.sql', root), 'utf8');
 const setupAdmins = await readFile(new URL('supabase/setup-admins.sql', root), 'utf8');
 
 // The parts of a Supabase project the migration relies on. auth.uid() / auth.jwt() read the same
@@ -5315,6 +5316,10 @@ async function syncWriteCheck({ david, alice, boss, hello, early, newcomer, boar
       { id: uid(), mailbox: '', pinned: false, body: 'For every mailbox', author: david, createdAt: '2026-10-06T00:00:00.000Z' },
     ],
     outreachSheet: 'https://docs.google.com/spreadsheets/d/1ExampleSyncCheckSheetId0123456789/edit#gid=0',
+    // Proposal templates (0027).
+    proposalTemplates: [{ id: uid(), name: 'Sync template', title: 'AssetStack for [client]', intro: '', terms: 'Terms', items: [{ id: 'li-t', desc: 'Licence', qty: 1, unit: 18 }],
+      gst: true, cover: { headline: 'One record', stats: [{ value: '5', label: 'states' }] }, sections: [{ id: 's1', heading: 'Summary', cards: [{ title: 'A' }] }],
+      createdBy: david, createdAt: '2026-10-25T00:00:00.000Z' }],
     // Personal task orders (0026).
     taskOrders: [{ id: uid(), user: david, items: ['x1', 'x2'], createdAt: '2026-10-25T00:00:00.000Z' }],
     // Task templates (0025).
@@ -7170,6 +7175,60 @@ async function phase26(ctx) {
   return ctx;
 }
 
+async function phase27(ctx) {
+  const { boss, hello, carol } = ctx;
+  // 141. 0027 runs on top, whole, again and statement by statement. Proposals keep a cover (object) and sections (an
+  // array of at most 20); proposal_templates follow Pipeline (view reads, edit writes) and keep who made them.
+  await as(null);
+  const run = async () => db.exec(migration27).then((r) => ({ error: null, done: r.at(-1)?.rows?.[0]?.done ?? null }),
+    async (e) => { await db.exec('rollback').catch(() => {}); return { error: e.message, done: null }; });
+  const first = await run();
+  const second = await run();
+  const splitErrors = await runSplit(db, migration27, { continueOnError: true });
+  if (first.error) { check('141. 0027 runs', false, first); return null; }
+  const res = {};
+  await as(boss);
+  const p = (await one(`insert into proposals (title, cover, sections) values ('Example doc', '{"headline":"One record"}', '[{"heading":"A"},{"heading":"B"}]') returning id, cover, sections`));
+  res.saved = p.cover.headline === 'One record' && p.sections.length === 2;
+  res.coverArray = (await error(`update proposals set cover = '[]' where id = $1`, [p.id])) !== null;
+  res.tooMany = (await error('update proposals set sections = $2 where id = $1', [p.id, JSON.stringify(Array.from({ length: 21 }, () => ({})))])) !== null;
+  const t = await one(`insert into proposal_templates (name, title, sections, items) values ('Standard', 'AssetStack for [client]', '[{"heading":"A"}]', '[{"desc":"Licence","qty":1,"unit":10}]') returning id, created_by`);
+  res.createdBy = t.created_by === boss;
+  // Staff with Pipeline view read, can't write; with none, see nothing.
+  await as(null);
+  const accessBefore = await rows("select user_id, module, level from module_access where user_id = $1 and module = 'pipeline'", [hello]);
+  await db.query("delete from module_access where user_id = $1 and module = 'pipeline'", [hello]);
+  await db.query("insert into module_access (user_id, module, level) values ($1, 'pipeline', 'view')", [hello]);
+  await as(hello);
+  res.viewReads = (await one('select count(*)::int as n from proposal_templates')).n;
+  res.viewWrites = (await error("insert into proposal_templates (name) values ('Mine')")) !== null;
+  res.viewUpdates = await affected("update proposal_templates set name = 'x' where id = $1", [t.id]);
+  await as(null);
+  await db.query("update module_access set level = 'none' where user_id = $1 and module = 'pipeline'", [hello]);
+  await as(hello);
+  res.noneReads = (await one('select count(*)::int as n from proposal_templates')).n;
+  await as(null);
+  await db.query("delete from module_access where user_id = $1 and module = 'pipeline'", [hello]);
+  for (const a of accessBefore) await db.query('insert into module_access (user_id, module, level) values ($1, $2, $3)', [a.user_id, a.module, a.level]);
+  await db.query('update profiles set active = false where id = $1', [carol]);
+  await as(carol);
+  res.inactiveReads = (await one('select count(*)::int as n from proposal_templates')).n;
+  await as(null);
+  await db.query('update profiles set active = true where id = $1', [carol]);
+  await as(boss);
+  res.keepsMaker = (await one("update proposal_templates set name = 'Standard v2', created_by = null where id = $1 returning created_by", [t.id])).created_by === boss;
+  res.deletes = await affected('delete from proposal_templates where id = $1', [t.id]);
+  await as(null);
+  await db.query('delete from proposals where id = $1', [p.id]);
+  const pub = (await rows("select tablename from pg_publication_tables where pubname = 'supabase_realtime' and tablename = 'proposal_templates'")).length;
+  check('141. 0027: proposals keep a cover and up to 20 sections; proposal templates follow Pipeline (view reads, edit writes), keep their maker, synced',
+    first.error === null && second.error === null && !splitErrors.length && first.done === 'Cortex 0027 applied'
+      && stable(res) === stable({ saved: true, coverArray: true, tooMany: true, createdBy: true, viewReads: 1, viewWrites: true, viewUpdates: 0,
+        noneReads: 0, inactiveReads: 0, keepsMaker: true, deletes: 1 }) && pub === 1,
+    { res, splitErrors, second, pub });
+  return ctx;
+}
+
 // An unexpected exception (e.g. a policy now raising where a check expected 0 rows) is a failure too.
 try {
   const ctx = await main();
@@ -7198,7 +7257,8 @@ try {
   const ctx24 = ctx23 && await phase24(ctx23);
   const ctx25 = ctx24 && await phase25(ctx24);
   const ctx26 = ctx25 && await phase26(ctx25);
-  if (ctx26) await syncWriteCheck(ctx26);
+  const ctx27 = ctx26 && await phase27(ctx26);
+  if (ctx27) await syncWriteCheck(ctx27);
   if (ctx6) await editorRunCheck();
 } catch (e) {
   check('the run finished without an unexpected error', false, e.message);

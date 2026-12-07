@@ -220,9 +220,15 @@ const fixture = () => ({
   proposals: [
     { id: 'pr-2', dealId: 'd-1', clientId: '', number: 'P-2026-002', title: 'Pilot', status: 'sent', issuedOn: '2026-10-23', validUntil: '2026-11-22',
       intro: 'Thanks for the time.', terms: 'Prices in AUD.', items: [{ id: 'li-1', desc: 'Licence', qty: 1, unit: 12000 }], gst: true, createdBy: U1,
-      sentAt: '2026-10-23T03:00:00.000Z', decidedAt: '', createdAt: '2026-10-23T02:00:00.000Z' },
+      sentAt: '2026-10-23T03:00:00.000Z', decidedAt: '', createdAt: '2026-10-23T02:00:00.000Z',
+      cover: { headline: 'One record', stats: [{ value: '5', label: 'states' }] }, sections: [{ id: 's1', heading: 'Summary', cards: [{ title: 'A' }] }] },
     { id: 'pr-1', dealId: '', clientId: '', number: 'P-2026-001', title: 'Draft', status: 'draft', issuedOn: '', validUntil: '', intro: '', terms: '',
-      items: [], gst: false, createdBy: '', sentAt: '', decidedAt: '', createdAt: '2026-10-22T02:00:00.000Z' },
+      items: [], gst: false, createdBy: '', sentAt: '', decidedAt: '', createdAt: '2026-10-22T02:00:00.000Z', cover: {}, sections: [] },
+  ],
+  // Proposal templates (0027), by name.
+  proposalTemplates: [
+    { id: 'pt-1', name: 'Housing', title: 'AssetStack for [client]', intro: '', terms: 'Prices in AUD.', items: [{ id: 'li-9', desc: 'Licence', qty: 1, unit: 18 }],
+      gst: true, cover: { headline: 'One live record' }, sections: [{ id: 's1', heading: 'Summary' }], createdBy: U1, createdAt: '2026-10-20T00:00:00.000Z' },
   ],
   // Automation rules (0021): in their order.
   rules: [
@@ -348,7 +354,9 @@ await check('assemble: order and state fields', () => {
   const back = assemble(flatten(s), { me: U1 });
   assert.deepEqual(Object.keys(back).sort(), ['approvals', 'boards', 'channels', 'clients', 'contacts', 'deals', 'emails', 'lastRead',
     'messages', 'org', 'sequences', 'users', 'moduleAccess', 'routines', 'todos', 'timeEntries', 'payments', 'bankStatements',
-    'expenses', 'subscriptions', 'tools', 'mailboxes', 'outreachNotes', 'outreachSheet', 'calendarEvents', 'crmEntries', 'myList', 'looseContacts', 'inbox', 'rules', 'templates', 'taskOrders', 'listViews', 'proposals'].sort());
+    'expenses', 'subscriptions', 'tools', 'mailboxes', 'outreachNotes', 'outreachSheet', 'calendarEvents', 'crmEntries', 'myList', 'looseContacts', 'inbox', 'rules', 'templates', 'taskOrders', 'listViews', 'proposals', 'proposalTemplates'].sort());
+  assert.deepEqual(back.proposalTemplates, s.proposalTemplates, 'proposal templates back');
+  assert.deepEqual(back.proposals, s.proposals, 'proposals with their documents back');
   assert.deepEqual(back.taskOrders, s.taskOrders, 'task orders back');
   assert.deepEqual(back.templates, s.templates, 'templates in order, every field back');
   assert.deepEqual(back.crmEntries, s.crmEntries, 'CRM entries newest first, every field back');
@@ -1473,11 +1481,11 @@ await check('sync: loadAll pages every table and normalises rows', async () => {
 // the schema cache") loses that feature, not the workspace.
 const NOT_FOUND = { code: 'PGRST205', message: "Could not find the table 'public.crm_entries' in the schema cache" };
 await check('sync: a table whose migration hasn’t run (TABLES since) is left out — no rows, no realtime, no writes — and the rest loads', async () => {
-  assert.deepEqual(TABLES.filter((t) => t.since).map((t) => [t.name, t.since]), [['crm_entries', '0012_crm_profile.sql'], ['my_list', '0017_my_list.sql'], ['list_views', '0024_crm_more.sql'], ['proposals', '0024_crm_more.sql'], ['inbox_suggestions', '0020_inbox.sql'], ['automation_rules', '0021_rules.sql'], ['task_templates', '0025_task_templates.sql'], ['task_orders', '0026_task_order_moves.sql']]);
+  assert.deepEqual(TABLES.filter((t) => t.since).map((t) => [t.name, t.since]), [['crm_entries', '0012_crm_profile.sql'], ['my_list', '0017_my_list.sql'], ['list_views', '0024_crm_more.sql'], ['proposals', '0024_crm_more.sql'], ['proposal_templates', '0027_proposal_docs.sql'], ['inbox_suggestions', '0020_inbox.sql'], ['automation_rules', '0021_rules.sql'], ['task_templates', '0025_task_templates.sql'], ['task_orders', '0026_task_order_moves.sql']]);
   const { sb, sync } = setup({ deals: [{ id: 'd1', name: 'D', value: 0, position: 0 }] });
   sb.failures.push({ table: 'crm_entries', method: 'select', ...NOT_FOUND, sticky: true });
   assert.deepEqual(await sync.probe(), ['crm_entries']);
-  assert.deepEqual(sb.calls.filter((c) => c.columns === 'id').map((c) => [c.table, c.columns, c.range]), [['crm_entries', 'id', [0, 0]], ['my_list', 'id', [0, 0]], ['list_views', 'id', [0, 0]], ['proposals', 'id', [0, 0]], ['inbox_suggestions', 'id', [0, 0]], ['automation_rules', 'id', [0, 0]], ['task_templates', 'id', [0, 0]], ['task_orders', 'id', [0, 0]]], 'one small select per since table');
+  assert.deepEqual(sb.calls.filter((c) => c.columns === 'id').map((c) => [c.table, c.columns, c.range]), [['crm_entries', 'id', [0, 0]], ['my_list', 'id', [0, 0]], ['list_views', 'id', [0, 0]], ['proposals', 'id', [0, 0]], ['proposal_templates', 'id', [0, 0]], ['inbox_suggestions', 'id', [0, 0]], ['automation_rules', 'id', [0, 0]], ['task_templates', 'id', [0, 0]], ['task_orders', 'id', [0, 0]]], 'one small select per since table');
   sync.subscribe(() => {});
   const tables = sb.channels.at(-1).handlers.map((h) => h.filter.table);
   assert.ok(!tables.includes('crm_entries') && tables.includes('deals') && tables.length === TABLES.length - 1, 'left out of realtime');
@@ -4858,7 +4866,8 @@ await check('proposals: Duplicate makes a fresh draft; a company lists its own a
     sentAt: 'S', decidedAt: 'D', issuedOn: '2026-01-01', items: [{ id: 'a', desc: 'Sub', qty: 2, unit: 10 }] };
   const d = prop.duplicateProposal(from, { proposals: [from], me: 'u2', today: '2026-12-06', makeId: () => `n${++n}` });
   assert.deepEqual(d, { dealId: 'd1', clientId: 'c1', number: 'P-2026-005', title: 'T', status: 'draft', issuedOn: '2026-12-06', validUntil: '2027-01-05',
-    intro: 'I', terms: 'X', items: [{ id: 'n1', desc: 'Sub', qty: 2, unit: 10 }], gst: false, createdBy: 'u2', sentAt: '', decidedAt: '' });
+    intro: 'I', terms: 'X', items: [{ id: 'n1', desc: 'Sub', qty: 2, unit: 10 }], gst: false, createdBy: 'u2', sentAt: '', decidedAt: '',
+    cover: { eyebrow: '', headline: '', subtitle: '', stats: [], partner: '', contact: '' }, sections: [] });
   const st = { proposals: [{ id: 'a', clientId: 'c1', createdAt: '1' }, { id: 'b', dealId: 'd9', createdAt: '3' }, { id: 'c', dealId: 'd2', clientId: 'c2', createdAt: '2' }] };
   assert.deepEqual(prop.proposalsOfCompany(st, 'c1', ['d9']).map((p) => p.id), ['b', 'a']);
 });
@@ -4987,6 +4996,100 @@ await check('0026: tasks move between team boards of any module once it has run 
   assert.deepEqual(workLib.alsoAfterMention(st, board, item, 'cc @Ben', 'u1'), ['u2']);
   assert.equal(workLib.alsoAfterMention(st, board, { id: 't', values: { people: ['u1'], also: ['u2'] } }, '@Ben', 'u1'), null, 'already on it');
   assert.equal(workLib.alsoAfterMention(st, { ...board, owner: 'u1' }, item, '@Ben', 'u1'), null, 'personal pages have no Also on');
+});
+
+await check('recurring tasks: the next one a period on (month ends kept), once, keeping owner, tags and subtasks unticked', async () => {
+  const rep = await import('../src/lib/repeat.js');
+  assert.deepEqual(rep.cleanRepeat('week:2'), { every: 'week', n: 2 });
+  assert.equal(rep.cleanRepeat({ every: 'hour', n: 1 }), null);
+  assert.equal(rep.cleanRepeat('month:13'), null);
+  assert.equal(rep.nextDue('2026-01-31', 'month:1'), '2026-02-28');
+  assert.equal(rep.nextDue('2026-12-30', 'week:1'), '2027-01-06');
+  assert.equal(rep.nextDue('2024-02-29', 'year:1'), '2025-02-28');
+  assert.equal(rep.nextDue('2026-05-15', 'month:3'), '2026-08-15');
+  let n = 0;
+  const item = { id: 't', name: 'Weekly report', done: true, subtasks: [{ id: 's', text: 'Draft', done: true }],
+    values: { people: ['u1'], priority: 'High', tags: ['Ops'], due: '2026-12-04', status: 'Done', repeat: { every: 'week', n: 1 }, assignedBy: 'u2' } };
+  const next = rep.nextRepeatTask(item, { dueKey: 'due', today: '2026-12-07', makeId: () => `n${++n}` });
+  assert.deepEqual(next, { id: 'n1', name: 'Weekly report', done: false, updates: [], subtasks: [{ id: 'n2', text: 'Draft', done: false }],
+    values: { people: ['u1'], priority: 'High', tags: ['Ops'], status: 'Not started', due: '2026-12-11', repeat: { every: 'week', n: 1 } } });
+  assert.equal(rep.nextRepeatTask({ ...item, values: { ...item.values, repeatedTo: 'n1' } }), null, 'only once');
+  assert.equal(rep.nextRepeatTask({ ...item, values: { ...item.values, due: '' } }, { today: '2026-12-07', makeId: () => 'x' }).values.due, '2026-12-14', 'from today with no due date');
+  assert.equal(rep.repeatLabel({ every: 'month', n: 3 }), 'Every 3 months');
+});
+
+await check('workload: open team-board tasks by week due (overdue, this week from Monday, the next three, later, none)', () => {
+  const team = { module: 'projects', owner: '' };
+  const row = (due, priority = '') => ({ board: team, due, priority, item: {} });
+  // Monday 7 Dec 2026 is today: this week runs 7–13 Dec.
+  const l = workLib.weeklyLoad([row('2026-12-01'), row('2026-12-07', 'Urgent'), row('2026-12-13'), row('2026-12-14'), row('2026-12-31'), row('2027-02-01'), row('')], '2026-12-07');
+  assert.deepEqual(l, { overdue: 1, weeks: [2, 1, 0, 1], later: 1, none: 1, total: 7, urgent: 1 });
+  // On a Thursday, the week still starts on the Monday.
+  assert.deepEqual(workLib.weeklyLoad([row('2026-12-07'), row('2026-12-10')], '2026-12-10').weeks, [1, 0, 0, 0]);
+});
+
+await check('deal follow-ups: open deals you own with no activity for two weeks, quietest first; snoozes hold a week', async () => {
+  const fu = await import('../src/lib/followUps.js');
+  const st = {
+    me: 'u1', users: [{ id: 'u1', role: 'staff', active: true }], clients: [{ id: 'c1', name: 'Co', lastContact: '2026-12-01' }],
+    crmEntries: [{ dealId: 'd2', createdAt: '2026-11-30T00:00:00Z' }],
+    deals: [
+      { id: 'd1', name: 'Quiet', stage: 'Demos', contact: 'u1', stageAt: '2026-11-01T00:00:00Z' },
+      { id: 'd2', name: 'Noted', stage: 'Demos', contact: 'u1', stageAt: '2026-10-01T00:00:00Z' },
+      { id: 'd3', name: 'Company contact', stage: 'Demos', contact: 'u1', companyId: 'c1', stageAt: '2026-10-01T00:00:00Z' },
+      { id: 'd4', name: 'Older', stage: 'Contacted', contact: 'u1', createdAt: '2026-09-01T00:00:00Z' },
+      { id: 'd5', name: 'Theirs', stage: 'Demos', contact: 'u2', stageAt: '2026-09-01T00:00:00Z' },
+      { id: 'd6', name: 'Won', stage: 'Won', clientId: 'c1', contact: 'u1', stageAt: '2026-09-01T00:00:00Z' },
+    ],
+  };
+  assert.deepEqual(fu.followUps(st, 'u1', '2026-12-07').map((x) => `${x.deal.id}:${x.days}`), ['d4:97', 'd1:36']);
+  assert.deepEqual(fu.followUps(st, 'u1', '2026-12-07', { snoozes: { d4: '2026-12-10' } }).map((x) => x.deal.id), ['d1']);
+  assert.deepEqual(fu.followUps(st, 'u1', '2026-12-07', { snoozes: { d4: '2026-12-07' } }).map((x) => x.deal.id), ['d4', 'd1'], 'a snooze ending today is over');
+  assert.equal(fu.snoozeUntil('2026-12-07'), '2026-12-14');
+  assert.deepEqual(fu.liveSnoozes({ a: '2026-12-08', b: '2026-12-01', c: 'x' }, '2026-12-07'), { a: '2026-12-08' });
+});
+
+await check('proposal documents: cleaned cover and sections (one pricing), templates fill [client], save as template, duplicate keeps the document', async () => {
+  const docLib = await import('../src/lib/proposalDoc.js');
+  const prop2 = await import('../src/lib/proposals.js');
+  const sec = docLib.cleanSections([
+    { heading: ' A ', layout: 'nope', tone: 'red', pricing: true, stats: [{ value: '5', label: 'states' }, {}], cards: [{ title: 'x', highlight: 1 }, {}],
+      table: { head: ['Q', 'A'], rows: [['Pricing\nper item', 'One price'], ['', '']] } },
+    { heading: 'B', pricing: true },
+  ], () => 'id');
+  assert.equal(sec[0].heading, 'A');
+  assert.equal(sec[0].layout, 'list');
+  assert.equal(sec[0].tone, '');
+  assert.deepEqual(sec[0].stats, [{ value: '5', label: 'states' }]);
+  assert.deepEqual(sec[0].cards, [{ label: '', title: 'x', text: '', tag: '', highlight: true }]);
+  assert.deepEqual(sec[0].table, { head: ['Q', 'A'], rows: [['Pricing\nper item', 'One price']] }, 'a cell keeps its line break; empty rows go');
+  assert.deepEqual(sec.map((x) => x.pricing), [true, false], 'the pricing on one section');
+  assert.equal(docLib.cleanSections(Array.from({ length: 25 }, () => ({})), () => 'i').length, 20);
+  assert.equal(docLib.coverEyebrow({}, '2026-11-20'), 'PROPOSAL · NOVEMBER 2026');
+  assert.equal(docLib.coverEyebrow({ eyebrow: 'X' }, '2026-11-20'), 'X');
+  let n = 0;
+  const mk = () => `k${++n}`;
+  const template = { name: 'Housing', title: 'AssetStack for [client]', terms: 'T', gst: false, items: [{ desc: 'Licence', qty: 2, unit: 18 }],
+    cover: { headline: 'One record for [Client]' }, sections: [{ id: 'old', heading: 'For [client]' }] };
+  const p = prop2.newProposal({ deal: { id: 'd', name: 'Deal', value: 5 }, company: { id: 'c', name: 'Rivertown' }, today: '2026-12-07', makeId: mk, template });
+  assert.equal(p.title, 'AssetStack for Rivertown');
+  assert.equal(p.cover.headline, 'One record for Rivertown');
+  assert.equal(p.sections[0].heading, 'For Rivertown');
+  assert.notEqual(p.sections[0].id, 'old', 'fresh section ids');
+  assert.deepEqual([p.gst, p.terms, p.items.map((x) => [x.desc, x.qty, x.unit])], [false, 'T', [['Licence', 2, 18]]]);
+  const std = prop2.newProposal({ deal: { id: 'd', name: 'Deal', value: 5000 }, today: '2026-12-07', makeId: mk });
+  assert.ok(std.sections.length >= 5 && std.sections.some((x) => x.pricing), 'the standard document');
+  assert.equal(std.items[0].unit, 5000);
+  const back = prop2.templateFromProposal({ ...p, sections: [...p.sections, { heading: 'X', pricing: true }] }, '  My   template ', mk);
+  assert.equal(back.name, 'My template');
+  assert.equal(back.sections.length, 2);
+  const dup = prop2.duplicateProposal(p, { proposals: [p], today: '2026-12-08', makeId: mk });
+  assert.equal(dup.cover.headline, 'One record for Rivertown');
+  assert.equal(dup.sections[0].heading, 'For Rivertown');
+  assert.deepEqual(prop2.cleanProposalPatch({ sections: [{ heading: 'Z' }], cover: { headline: 'H', stats: Array.from({ length: 9 }, () => ({ value: '1' })) } }, mk).cover.stats.length, 6);
+  const m = prop2.proposalModel({ p: { title: 'T', issuedOn: '2026-11-03', items: [], sections: [] }, company: { name: 'Rivertown' } });
+  assert.deepEqual(m.doc.sections.map((x) => [x.heading, x.pricing]), [['T', true]], 'an old proposal: its title and the pricing');
+  assert.equal(m.doc.footer, 'AssetStack · Rivertown');
 });
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed');

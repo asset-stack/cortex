@@ -7,8 +7,9 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { createSeed, demoMeetings, migrate } from './seed';
 import { ALL_STAGES, BOARD_SCHEMAS, DEAL_STAGES, WON, cleanDealPatch, hasDates, isDealTasks, isLead, leadOf, withPeople } from './boards';
 import { LIVE, supabase } from '@/data/backend/client';
-import { cleanProposalPatch, duplicateProposal, newProposal, proposalContacts, statusChange } from '@/lib/proposals';
+import { cleanProposalPatch, duplicateProposal, newProposal, proposalContacts, statusChange, templateFromProposal } from '@/lib/proposals';
 import { cleanTemplate, templateTasks } from '@/lib/templates';
+import { nextRepeatTask } from '@/lib/repeat';
 import { LISTS, VIEWS_PER_LIST, cleanConfig, cleanViewName, viewsOf } from '@/lib/listViews';
 import { emailRow, emailsForContacts } from '@/lib/crmEmails';
 import { TABLES, assemble, columnsKey, diff, flatten, normalizeRow, stable } from '@/data/backend/schema';
@@ -536,6 +537,7 @@ function createActions(mutate, mode) {
       if (!item) return false;
       const { values, id: _id, updates: _updates, subtasks: _subtasks, ...rest } = patch;
       if ('name' in rest && !textOf(rest.name).trim()) delete rest.name; // a task always has a name
+      const wasDone = item.done;
       Object.assign(item, rest);
       if (values) {
         const had = Array.isArray(item.values?.also) ? item.values.also : [];
@@ -549,6 +551,16 @@ function createActions(mutate, mode) {
             owner: Array.isArray(v.people) && v.people[0] ? v.people[0] : d.me, deal: v.deal || '', client: company?.id || '',
             vars: { task: item.name, deal: d.deals.find((x) => x.id === v.deal)?.name || '', company: company?.name || '', stage: v.status },
           });
+        }
+      }
+      // A recurring task (§58) adds the next one when it's finished, once, after itself in its group.
+      if (item.done && !wasDone) {
+        const next = nextRepeatTask(item, { dueKey: dueKey(b), today: localYmd(), makeId: uid });
+        if (next) {
+          const g = b.groups.find((x) => x.items.includes(item));
+          next.values = boardValues(b, next.values); // same owner, nothing to accept
+          g.items.splice(g.items.indexOf(item) + 1, 0, next);
+          item.values = { ...item.values, repeatedTo: next.id };
         }
       }
       return true;
@@ -1117,12 +1129,27 @@ function createActions(mutate, mode) {
     }),
 
     // ── Proposals (0024, §48): Pipeline edit ──
-    addProposal: (dealId) => !absent('proposals') && editing('pipeline', (d) => {
+    // A new draft for a deal; from a proposal template (0027, §62) when `templateId` names one.
+    addProposal: (dealId, templateId = '') => !absent('proposals') && editing('pipeline', (d) => {
       const deal = d.deals.find((x) => x.id === dealId);
       if (!deal) return false;
-      const p = { id: uid(), ...newProposal({ deal, company: findCompany(d, companyIdOf(deal)), proposals: d.proposals || [], me: d.me, today: localYmd(), makeId: uid }), createdAt: nowIso() };
+      const template = (d.proposalTemplates || []).find((x) => x.id === templateId) || null;
+      const p = { id: uid(), ...newProposal({ deal, company: findCompany(d, companyIdOf(deal)), proposals: d.proposals || [], me: d.me, today: localYmd(), makeId: uid, template }), createdAt: nowIso() };
       (d.proposals ||= []).unshift(p);
       return p.id;
+    }),
+    // Proposal templates (0027, §62): Pipeline edit saves a proposal as one, or deletes one.
+    saveProposalTemplate: (proposalId, name) => !absent('proposal_templates') && editing('pipeline', (d) => {
+      const p = (d.proposals || []).find((x) => x.id === proposalId);
+      const t = p && templateFromProposal(p, name, uid);
+      if (!t?.name) return false;
+      (d.proposalTemplates ||= []).push({ id: uid(), ...t, createdBy: d.me, createdAt: nowIso() });
+      return true;
+    }),
+    removeProposalTemplate: (id) => !absent('proposal_templates') && editing('pipeline', (d) => {
+      const before = (d.proposalTemplates || []).length;
+      d.proposalTemplates = (d.proposalTemplates || []).filter((x) => x.id !== id);
+      return d.proposalTemplates.length < before;
     }),
     duplicateProposal: (id) => !absent('proposals') && editing('pipeline', (d) => {
       const from = (d.proposals || []).find((x) => x.id === id);

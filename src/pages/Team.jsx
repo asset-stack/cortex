@@ -1,13 +1,13 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeft, Plus } from 'lucide-react';
-import { useStore } from '@/data/store';
+import { readPref, useStore, writePref } from '@/data/store';
 import { PRIORITY } from '@/data/boards';
 import { Avatar, PageHeader } from '@/components/ui';
 import NewTaskModal from '@/components/board/NewTaskModal';
 import PersonTasks from '@/components/work/PersonTasks';
 import { boardHref } from '@/lib/boards';
 import { localClock, localYmd } from '@/lib/format';
-import { prioritiesFor, topTasks, workload } from '@/lib/work';
+import { LOAD_WEEKS, prioritiesFor, topTasks, weeklyLoad, workload } from '@/lib/work';
 import { cn } from '@/lib/cn';
 
 const COUNTS = [
@@ -105,15 +105,79 @@ function Person({ user }) {
  */
 export default function Team({ userId = '' }) {
   const { state } = useStore();
+  const [view, setViewState] = useState(() => (readPref('team-view', 'people') === 'load' ? 'load' : 'people'));
+  const setView = (v) => { setViewState(v); writePref('team-view', v); };
   const people = state.users.filter((u) => u.active !== false);
   const user = userId && people.find((u) => u.id === userId);
   if (user) return <Person key={user.id} user={user} />;
   return (
     <div>
       <PageHeader title="Team" />
-      <div className="mt-7 grid gap-5 md:grid-cols-2 2xl:grid-cols-3">
-        {people.map((u) => <PersonCard key={u.id} user={u} />)}
+      <div role="tablist" aria-label="View" className="mt-5 inline-flex gap-1 rounded-full glass p-1">
+        {[['people', 'People'], ['load', 'Workload']].map(([k, label]) => (
+          <button key={k} type="button" role="tab" aria-selected={view === k} onClick={() => setView(k)}
+            className={cn('h-9 rounded-full px-4 text-[13.5px] font-semibold', view === k ? 'chip-on' : 'dim hover:text-white')}>{label}</button>
+        ))}
       </div>
+      {view === 'load' ? <Workload people={people} /> : (
+        <div className="mt-6 grid gap-5 md:grid-cols-2 2xl:grid-cols-3">
+          {people.map((u) => <PersonCard key={u.id} user={u} />)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const weekLabel = (today, w) => {
+  const t = new Date(`${today}T00:00:00`);
+  const monday = new Date(t.getFullYear(), t.getMonth(), t.getDate() - ((t.getDay() + 6) % 7) + 7 * w);
+  return w === 0 ? 'This week' : w === 1 ? 'Next week' : monday.toLocaleDateString('en-AU', { day: 'numeric', month: 'short' });
+};
+
+/**
+ * Workload (§59): each person's open team-board tasks by the week they're due, so who is overloaded shows before work is
+ * handed over. A cell's shade follows its count; a row opens that person's page.
+ */
+function Workload({ people }) {
+  const { state } = useStore();
+  const today = localYmd();
+  const loads = useMemo(() => people.map((u) => ({ u, l: weeklyLoad(prioritiesFor(state, u.id, { today, teamOnly: true }), today) })), [state, people, today]);
+  const max = Math.max(1, ...loads.flatMap(({ l }) => [l.overdue, ...l.weeks, l.later, l.none]));
+  const cols = [['Overdue', (l) => l.overdue, true], ...Array.from({ length: LOAD_WEEKS }, (_, w) => [weekLabel(today, w), (l) => l.weeks[w], false]),
+    ['Later', (l) => l.later, false], ['No date', (l) => l.none, false]];
+  return (
+    <div className="mt-6 overflow-x-auto scroll-thin rounded-[24px] glass glass-rim">
+      <table className="w-full min-w-[720px] text-[13.5px]">
+        <thead>
+          <tr className="text-left text-[12px] dimmer">
+            <th className="p-3 pl-5 font-semibold">Person</th>
+            {cols.map(([label]) => <th key={label} className="p-3 text-center font-semibold">{label}</th>)}
+            <th className="p-3 pr-5 text-right font-semibold">Open</th>
+          </tr>
+        </thead>
+        <tbody>
+          {loads.map(({ u, l }) => (
+            <tr key={u.id} className="border-t rowline">
+              <td className="p-3 pl-5">
+                <a href={`#/team/${u.id}`} className="flex items-center gap-2.5 font-semibold hover:underline"><Avatar userId={u.id} size={28} ring={false} />{u.name}</a>
+              </td>
+              {cols.map(([label, get, late]) => {
+                const n = get(l);
+                const a = n ? 0.12 + 0.55 * (n / max) : 0;
+                return (
+                  <td key={label} className="p-1.5 text-center">
+                    <span className={cn('inline-grid h-9 w-full min-w-[52px] place-items-center rounded-xl font-bold tnum', !n && 'dimmer font-normal')}
+                      style={n ? { backgroundColor: late ? `rgba(226,68,92,${a})` : `rgba(87,155,252,${a})` } : undefined}>
+                      {n || '–'}
+                    </span>
+                  </td>
+                );
+              })}
+              <td className="p-3 pr-5 text-right font-bold tnum">{l.total}{l.urgent > 0 && <span className="ml-1.5 text-[11.5px] font-semibold text-rose-300">{l.urgent} urgent</span>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

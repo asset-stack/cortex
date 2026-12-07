@@ -2,9 +2,9 @@
 // Cortex already knows. No AI, nothing stored. Pure, relative imports (scripts/test-sync.mjs runs it in Node).
 import { canView, isAdmin } from './access.js';
 import { prioritiesFor } from './work.js';
-import { STUCK_DAYS, companyIdOf, daysSince, findCompany, isOpen, isStuck, lastActivity } from './companies.js';
+import { STUCK_DAYS, daysSince, isOpen, isStuck } from './companies.js';
+import { QUIET_DAYS, followUps } from './followUps.js';
 
-const QUIET_DAYS = 14;
 const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 864e5);
 
 /**
@@ -15,7 +15,7 @@ const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.pa
  * - their open deals (or, for admins, any) with no note, meeting or link for 14 days, closing soon or past their close date,
  *   or stuck in one stage for STUCK_DAYS+ days (0023)
  */
-export function morningBrief(state, { today, me = state?.me, limit = 6 } = {}) {
+export function morningBrief(state, { today, me = state?.me, limit = 6, snoozes = {} } = {}) {
   const out = [];
   const rows = prioritiesFor(state, me, { today });
   const dueToday = rows.filter((r) => r.due === today);
@@ -32,16 +32,13 @@ export function morningBrief(state, { today, me = state?.me, limit = 6 } = {}) {
     if (waiting.length) out.push({ id: 'invoices', tone: 'warn', text: `${waiting.length} invoice${waiting.length === 1 ? '' : 's'} awaiting approval`, href: '#/clients?tab=invoices' });
   }
   if (canView(state, 'pipeline', me)) {
-    const last = lastActivity(state);
     const mine = (state.deals || []).filter((d) => isOpen(d) && (d.contact === me || (isAdmin(state, me) && !d.contact)));
     const late = mine.filter((d) => d.closeDate && d.closeDate < today);
     late.slice(0, 2).forEach((d) => out.push({
       id: `late:${d.id}`, tone: 'warn', text: `${d.name} was due to close ${daysBetween(d.closeDate, today)} days ago`, href: `#/pipeline/${encodeURIComponent(d.id)}`,
     }));
-    const quiet = mine.filter((d) => !late.includes(d)).map((d) => {
-      const day = [last.deal.get(d.id), last.company.get(companyIdOf(d)), findCompany(state, companyIdOf(d))?.lastContact].filter(Boolean).sort().at(-1) || '';
-      return { d, days: day ? daysBetween(day, today) : null };
-    }).filter((x) => x.days !== null && x.days >= QUIET_DAYS).sort((a, b) => b.days - a.days);
+    // Quiet (§60): followUps(), the bell's rule, with the person's snoozes.
+    const quiet = followUps(state, me, today, { snoozes }).filter((x) => !late.includes(x.deal)).map((x) => ({ d: x.deal, days: x.days }));
     if (quiet.length) {
       const { d, days } = quiet[0];
       out.push({

@@ -1828,3 +1828,54 @@ name), `autoMap` gives it back to the name.
   (active, can see the board, not the owner), never the author, never as Owner, and only when the author can edit the
   board (else the update is still posted). Replaces §17's "an @Name never changes who is on a task" for Also on; the
   Owner still never changes. (`alsoAfterMention()` in `src/lib/work.js`, run by the store's `addUpdate`.)
+
+## 58. Recurring tasks (no migration)
+
+- **What**: a task's drawer has **Repeats** (every day, week, 2 weeks, month, 3 or 6 months, year); a repeating task shows
+  a small repeat mark by its name. Finishing it (however: the done box, Status, a Do-today to-do) adds the next one right
+  after it, due one period after this one's due date (or after today if it had none): same name, owner, priority,
+  department, tags, Also on, deal and client, subtasks unticked, no updates, Not started. Only once per task
+  (`values.repeatedTo`), so reopening and finishing again adds no second.
+- **Rules** (`src/lib/repeat.js`): `values.repeat` (`{ every, n }`), run by the store's `updateItem` as the person
+  finishing it, through `boardValues()`; the next task keeps its owner without a hand-over to accept.
+
+## 59. Workload (no migration)
+
+- **Team → Workload**: each active person's open team-board tasks by when they're due: overdue, this week (from
+  Monday), next week, the two weeks after, later, no date, with the open and urgent counts. Shading follows the count
+  (overdue in red); a name opens that person's page. The chosen view (People or Workload) is kept on the device.
+- **Rules**: `weeklyLoad()` (`src/lib/work.js`) over `prioritiesFor(…, { teamOnly: true })`, so each task keeps its board's
+  access for the viewer.
+
+## 60. Deal follow-ups (no migration)
+
+- **What**: an open deal you own (admins: also deals with no owner) with no activity for 14 days shows in the bell
+  ("No activity on … for N days", opening the deal) and in the morning brief. The bell's **snooze** hides it for 7 days.
+- **Rules** (`src/lib/followUps.js`, `followUps()`): activity is the latest note, meeting or link on the deal or its company,
+  the company's last contact, the deal's last stage change (0023) or its start. Snoozes are the person's, kept on the
+  device (`readPref` / `writePref`, `deal-snooze:<user id>`), and both the bell and the brief leave snoozed deals out.
+
+## 61. 0027: proposals as designed documents
+
+- **What**: a proposal is laid out like AssetStack's designed client proposals: a blue
+  **cover** (date line, headline, "Prepared for", a paragraph, up to four figures) and **sections**, each from a new page:
+  an eyebrow, a heading, a lead and text, a band of figures (at the top or the end), cards as a **list**, **grid**,
+  **boxes** or rollout **stages** (labels, tags, one highlighted), a table (✓ draws a tick), a callout and small print;
+  a section can be a blue page. One section carries the **pricing** (the line items, totals and terms; else it gets a page
+  of its own). The footer reads "AssetStack · partner · client" with the page number; the last page closes with the
+  contact line. The proposal's drawer has **Details**, **Cover** and **Sections** (move, remove, add); **Preview** opens the
+  PDF in a new tab, **PDF** downloads it, **Email** attaches it (§49).
+- **Rules**: `proposals.cover` (object) and `proposals.sections` (array, at most 20) from 0027, cleaned by
+  `src/lib/proposalDoc.js`; `proposalModel().doc` is what the PDF (`src/lib/proposalPdf.js`) draws. Before 0027 they're
+  `columnsSince` (left out of writes) and the drawer shows the details only. A proposal made before has its title and
+  introduction with the pricing. The printed HTML copy is gone: Preview is the PDF.
+- **New proposal** starts from AssetStack's standard document (`STANDARD_DOC`, generic, with [brackets]) or a template.
+
+## 62. 0027: proposal templates
+
+- **What**: **Save as template** (in a proposal's drawer) keeps its title, introduction, line items, GST, terms, cover and
+  sections under a name; **New proposal** then offers **Standard** and each template (with a bin to delete it). `[client]`
+  anywhere in a template becomes the deal's company name.
+- **Rules**: `proposal_templates` (0027): Pipeline view reads, edit writes (`can_view` / `can_edit('pipeline')` ⇄ the
+  store's `editing('pipeline')`), keeps who made it. Client wording never goes in this repo: a client's template is loaded
+  with SQL in the SQL editor, or saved from a proposal in the app.

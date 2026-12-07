@@ -1,6 +1,7 @@
 // Proposals (0024, docs/PHASE2.md §48): a deal's proposal, its numbers and its rules. Pipeline access, as deals
 // (0024's policies: view reads, edit writes ⇄ the store's editing('pipeline')).
 import { formatAbn, fullDate, money2 } from './format.js';
+import { cleanCover, cleanSections, coverEyebrow, docFrom } from './proposalDoc.js';
 
 export const PROPOSAL_STATUS = {
   draft: { label: 'Draft', tone: 'chip' },
@@ -54,14 +55,39 @@ const addDays = (ymd, n) => {
 };
 
 /** A new draft for `deal` (its company, a first line at its value), numbered, dated today, valid VALID_DAYS. */
-export function newProposal({ deal = {}, company = null, proposals = [], me = '', today, makeId = () => '' }) {
+/** `[client]` in a template's text, filled with the client's name (everywhere in the document, recursively). */
+export function fillClient(v, name) {
+  if (!name) return v;
+  if (typeof v === 'string') return v.replace(/\[client\]/gi, name);
+  if (Array.isArray(v)) return v.map((x) => fillClient(x, name));
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fillClient(x, name)]));
+  return v;
+}
+
+/** A new draft for a deal: from `template` (a proposal template) when given, else AssetStack's standard document
+ *  (STANDARD_DOC) with one line at the deal's amount. `[client]` in the template becomes the client's name. */
+export function newProposal({ deal = {}, company = null, proposals = [], me = '', today, makeId = () => '', template = null }) {
   const name = company?.name || deal.name || '';
+  const t = template ? fillClient(template, name) : null;
+  const items = t?.items?.length ? t.items.slice(0, PROPOSAL_LIMITS.items).map((x) => cleanItem({ ...x, id: '' }, makeId))
+    : [cleanItem({ desc: 'AssetStack platform: annual subscription', qty: 1, unit: num(deal.value) }, makeId)];
+  const doc = docFrom(t, makeId);
   return {
     dealId: deal.id || '', clientId: company?.id || deal.companyId || '', number: nextNumber(proposals, today),
-    title: name ? `AssetStack for ${name}`.slice(0, PROPOSAL_LIMITS.title) : 'AssetStack proposal', status: 'draft',
-    issuedOn: today, validUntil: addDays(today, VALID_DAYS), intro: '', terms: DEFAULT_TERMS,
-    items: [cleanItem({ desc: 'AssetStack platform: annual subscription', qty: 1, unit: num(deal.value) }, makeId)],
-    gst: true, createdBy: me, sentAt: '', decidedAt: '',
+    title: (t?.title || (name ? `AssetStack for ${name}` : 'AssetStack proposal')).slice(0, PROPOSAL_LIMITS.title), status: 'draft',
+    issuedOn: today, validUntil: addDays(today, VALID_DAYS), intro: str(t?.intro).slice(0, PROPOSAL_LIMITS.intro), terms: t?.terms ? str(t.terms).slice(0, PROPOSAL_LIMITS.terms) : DEFAULT_TERMS,
+    items, gst: t ? t.gst !== false : true, createdBy: me, sentAt: '', decidedAt: '', cover: doc.cover, sections: doc.sections,
+  };
+}
+
+export const TEMPLATE_NAME_MAX = 80;
+/** A proposal template from a proposal (Save as template): its title, intro, terms, items, GST and document. */
+export function templateFromProposal(p = {}, name = '', makeId = () => '') {
+  return {
+    name: str(name).replace(/\s+/g, ' ').trim().slice(0, TEMPLATE_NAME_MAX), title: str(p.title).slice(0, PROPOSAL_LIMITS.title),
+    intro: str(p.intro).slice(0, PROPOSAL_LIMITS.intro), terms: str(p.terms).slice(0, PROPOSAL_LIMITS.terms),
+    items: (Array.isArray(p.items) ? p.items : []).slice(0, PROPOSAL_LIMITS.items).map((x) => cleanItem(x, makeId)), gst: p.gst !== false,
+    cover: cleanCover(p.cover), sections: cleanSections(p.sections, makeId),
   };
 }
 
@@ -73,6 +99,7 @@ export function duplicateProposal(p = {}, { proposals = [], me = '', today, make
     status: 'draft', issuedOn: today, validUntil: addDays(today, VALID_DAYS), intro: str(p.intro), terms: str(p.terms),
     items: (Array.isArray(p.items) ? p.items : []).slice(0, PROPOSAL_LIMITS.items).map((x) => cleanItem({ ...x, id: '' }, makeId)),
     gst: p.gst !== false, createdBy: me, sentAt: '', decidedAt: '',
+    cover: cleanCover(p.cover), sections: cleanSections((p.sections || []).map((x) => ({ ...x, id: '' })), makeId),
   };
 }
 
@@ -86,6 +113,8 @@ export function cleanProposalPatch(patch = {}, makeId) {
   ['issuedOn', 'validUntil'].forEach((k) => { if (k in patch) out[k] = /^\d{4}-\d{2}-\d{2}$/.test(str(patch[k])) ? str(patch[k]) : ''; });
   if ('items' in patch) out.items = (patch.items || []).slice(0, PROPOSAL_LIMITS.items).map((x) => cleanItem(x, makeId));
   if ('gst' in patch) out.gst = patch.gst !== false;
+  if ('cover' in patch) out.cover = cleanCover(patch.cover);
+  if ('sections' in patch) out.sections = cleanSections(patch.sections, makeId);
   return out;
 }
 
@@ -152,6 +181,7 @@ export function proposalModel({ p = {}, deal = {}, company = null, contacts = []
     totals: [['Subtotal (ex GST)', money2(t.subtotal)], ...(gst ? [['GST', money2(t.gst)]] : []), [gst ? 'Total (inc GST)' : 'Total', money2(t.total)]],
     total: money2(t.total),
     terms: trim(p.terms),
+    doc: docModel(p, { name, org, people }),
     filename: `${`Proposal ${number} ${name}`.normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^\w.\- ]+/g, ' ')
       .replace(/\s+/g, ' ').trim().slice(0, 120) || 'Proposal'}.pdf`,
   };
@@ -186,4 +216,29 @@ export function proposalContacts(state, deal = {}) {
   if (own.length) return own;
   const company = deal.clientId || deal.companyId;
   return company ? all.filter((c) => c.companyId === company) : [];
+}
+
+/**
+ * The designed document (§61): the cover, the footer line and the sections to draw. A proposal with no sections yet
+ * (made before 0027) is its title and introduction with the pricing; the pricing goes on the section that asks for it,
+ * else on its own section at the end.
+ */
+function docModel(p, { name, org, people }) {
+  const cover = cleanCover(p.cover);
+  let sections = cleanSections(p.sections);
+  if (!sections.length) sections = cleanSections([{ eyebrow: 'Proposal', heading: trim(p.title) || 'Proposal', body: trim(p.intro), pricing: true }]);
+  if (!sections.some((s) => s.pricing)) sections = [...sections, ...cleanSections([{ eyebrow: 'Pricing', heading: 'Pricing', pricing: true }])];
+  const business = trim(org.businessName) || 'AssetStack';
+  return {
+    eyebrow: coverEyebrow(cover, p.issuedOn),
+    headline: cover.headline || trim(p.title) || 'Proposal',
+    preparedFor: name ? `Prepared for ${name}` : '',
+    attn: people.length ? `Attn: ${people.join(', ')}` : '',
+    subtitle: cover.subtitle || (p.sections?.length ? '' : trim(p.intro)),
+    stats: cover.stats,
+    footer: ['AssetStack', cover.partner, name].filter(Boolean).join(' · '),
+    contact: cover.contact || [business, trim(org.email), 'assetstackai.com'].filter(Boolean).join(' · '),
+    draft: p.status === 'draft',
+    sections,
+  };
 }
