@@ -1879,3 +1879,15 @@ name), `autoMap` gives it back to the name.
 - **Rules**: `proposal_templates` (0027): Pipeline view reads, edit writes (`can_view` / `can_edit('pipeline')` ⇄ the
   store's `editing('pipeline')`), keeps who made it. Client wording never goes in this repo: a client's template is loaded
   with SQL in the SQL editor, or saved from a proposal in the app.
+
+## 63. Industry profiles for the standard proposal (no migration)
+
+- **What**: the standard document fits the industry and application it's for. **New proposal** has an **Industry** select
+  (local government, community housing, water and utilities, energy, transport and rail, healthcare and aged care,
+  education, mining and resources, property and construction, defence and government estate, general), set from the
+  company's (else the deal's) Industry and changeable; the Sections tab's **Start from the standard document** uses it too.
+  Each profile words the cover, needs, questions, "what every asset gets", rollout stages and the default line item for
+  that application (assets, portfolio, systems, plan names). Templates keep their own wording; only `[client]` is filled.
+- **Rules**: `INDUSTRIES` / `industryByKey()` / `industryOf(sector)` / `standardDoc(industry)` in `src/lib/industries.js`;
+  `newProposal({ …, industry })` and `docFrom(template, makeId, industry)`; the store's `addProposal(dealId, templateId,
+  industry)`. Generic wording only, never a client's: a client's own document is a template loaded with SQL (§62).

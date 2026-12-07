@@ -1129,12 +1129,13 @@ function createActions(mutate, mode) {
     }),
 
     // ── Proposals (0024, §48): Pipeline edit ──
-    // A new draft for a deal; from a proposal template (0027, §62) when `templateId` names one.
-    addProposal: (dealId, templateId = '') => !absent('proposals') && editing('pipeline', (d) => {
+    // A new draft for a deal; from a proposal template (0027, §62) when `templateId` names one, else the standard document
+    // for `industry` (§63; the company's or deal's Industry when not given).
+    addProposal: (dealId, templateId = '', industry = '') => !absent('proposals') && editing('pipeline', (d) => {
       const deal = d.deals.find((x) => x.id === dealId);
       if (!deal) return false;
       const template = (d.proposalTemplates || []).find((x) => x.id === templateId) || null;
-      const p = { id: uid(), ...newProposal({ deal, company: findCompany(d, companyIdOf(deal)), proposals: d.proposals || [], me: d.me, today: localYmd(), makeId: uid, template }), createdAt: nowIso() };
+      const p = { id: uid(), ...newProposal({ deal, company: findCompany(d, companyIdOf(deal)), proposals: d.proposals || [], me: d.me, today: localYmd(), makeId: uid, template, industry }), createdAt: nowIso() };
       (d.proposals ||= []).unshift(p);
       return p.id;
     }),

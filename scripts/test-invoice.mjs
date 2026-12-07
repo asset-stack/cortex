@@ -614,6 +614,17 @@ await check('proposalPdf, designed: a cover and a page per section with their te
   assert.ok(old.flat().join(' ').includes('Total (inc GST)'));
 });
 
+await check('proposalPdf: the standard document of every industry draws', async () => {
+  const { INDUSTRIES } = await import('../src/lib/industries.js');
+  const { newProposal } = await import('../src/lib/proposals.js');
+  for (const x of INDUSTRIES) {
+    const p = newProposal({ deal: { id: 'd', name: 'Example', value: 1000 }, company: { id: 'c', name: 'Example Co' }, today: '2026-12-07', makeId: () => 'i', industry: x.key });
+    const pages = await pageTexts(await proposalPdf({ p, company: { name: 'Example Co' }, org: ORG }));
+    assert.ok(pages.length >= 9, `${x.key}: ${pages.length} pages`);
+    assert.ok(pages.flat().join(' ').includes(x.headline.toUpperCase()), `${x.key}: its headline`);
+  }
+});
+
 await check('sendProposalEmail: the PDF attached through google/send; nothing sent without a recipient', async () => {
   const invoke = fakeInvoke();
   for (const to of [[], ['nope'], undefined]) assert.equal((await sendProposalEmail(invoke, { input: proposalInput(), to, subject: 's', text: 't' })).ok, false);

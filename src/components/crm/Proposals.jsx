@@ -10,12 +10,13 @@ import { useAccess } from '@/lib/access';
 import { ConfirmModal, Drawer, Modal, Popover } from '@/components/ui';
 import { CoverEditor, SectionsEditor } from '@/components/crm/ProposalDoc';
 import { coverEyebrow, docFrom } from '@/lib/proposalDoc';
+import { INDUSTRIES, industryOf } from '@/lib/industries';
 import { Labelled, MODAL_FORM } from '@/pages/clients/shared';
 import { makeProposalPdf } from '@/integrations/google';
 import { isEmail } from '@/lib/taxInvoice';
 import { companyIdOf, findCompany } from '@/lib/companies';
 import { companyDeals } from '@/lib/crm';
-import { PROPOSAL_LIMITS, PROPOSAL_STATUS, TEMPLATE_NAME_MAX, proposalContacts, proposalEmail, proposalModel, proposalTotals, proposalsOf, proposalsOfCompany } from '@/lib/proposals';
+import { PROPOSAL_LIMITS, PROPOSAL_STATUS, TEMPLATE_NAME_MAX, fillClient, proposalContacts, proposalEmail, proposalModel, proposalTotals, proposalsOf, proposalsOfCompany } from '@/lib/proposals';
 import { money2, shortDate } from '@/lib/format';
 import { cn } from '@/lib/cn';
 
@@ -78,26 +79,33 @@ export default function Proposals({ deal, onWin }) {
   const [anchor, setAnchor] = useState(null);
   const [picking, setPicking] = useState(false);
   const [removing, setRemoving] = useState(null);
+  const [industry, setIndustry] = useState('');
   if (missing.includes('proposals') || !access.canView('pipeline')) return null;
   const editable = access.canEdit('pipeline');
   const list = proposalsOf(state, deal.id);
   const open = list.find((p) => p.id === openId);
   const templates = missing.includes('proposal_templates') ? [] : state.proposalTemplates || [];
-  const create = (templateId = '') => { setPicking(false); const id = actions.addProposal(deal.id, templateId); if (id) setOpenId(id); };
+  const detected = industryOf(findCompany(state, companyIdOf(deal))?.sector || deal.sector).key;
+  const create = (templateId = '') => { setPicking(false); const id = actions.addProposal(deal.id, templateId, industry || detected); if (id) setOpenId(id); };
   return (
     <section>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-bold">Proposals{list.length > 0 && <span className="ml-1.5 dimmer font-semibold">({list.length})</span>}</h3>
         {editable && (
-          <button type="button" ref={setAnchor} aria-expanded={templates.length ? picking : undefined}
-            onClick={() => (templates.length ? setPicking((o) => !o) : create())} className={BTN}>
+          <button type="button" ref={setAnchor} aria-expanded={picking} onClick={() => setPicking((o) => !o)} className={BTN}>
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />New proposal
           </button>
         )}
         <Popover anchor={anchor} open={picking} onClose={() => setPicking(false)} width={280} align="right">
           <div className="flex flex-col p-1.5">
-            <div className="px-2.5 pb-1 pt-1.5 text-[12px] dimmer">Start from</div>
-            <button type="button" onClick={() => create()} className="rounded-lg px-2.5 py-2 text-left text-[13.5px] font-semibold hover:bg-white/10">Standard</button>
+            <label className="flex flex-col gap-1 px-2.5 pb-2 pt-1.5">
+              <span className="text-[12px] dimmer">Industry</span>
+              <select className="field !h-9 !py-0 text-[13.5px]" value={industry || detected} onChange={(e) => setIndustry(e.target.value)}>
+                {INDUSTRIES.map((i) => <option key={i.key} value={i.key}>{i.label}</option>)}
+              </select>
+            </label>
+            <button type="button" onClick={() => create()} className="rounded-lg px-2.5 py-2 text-left text-[13.5px] font-semibold hover:bg-white/10">Standard document</button>
+            {templates.length > 0 && <div className="mt-1 border-t border-white/10 px-2.5 pb-1 pt-2 text-[12px] dimmer">Templates</div>}
             {templates.map((t) => (
               <div key={t.id} className="flex items-center gap-1">
                 <button type="button" onClick={() => create(t.id)} className="min-w-0 flex-1 truncate rounded-lg px-2.5 py-2 text-left text-[13.5px] font-semibold hover:bg-white/10">{t.name}</button>
@@ -242,8 +250,11 @@ function ProposalEditor({ p, deal, editable, onWin, onRemoved, onOpen }) {
         {docReady && tab === 'sections' && (
           <>
             {!draft.sections.length && !readOnly && (
-              <button type="button" onClick={() => setDraft((d) => ({ ...d, ...docFrom(null, () => `s-${Math.random().toString(36).slice(2, 10)}`), cover: Object.keys(d.cover || {}).length ? d.cover : docFrom(null).cover }))}
-                className={cn(BTN, 'self-start')}>Start from the standard document</button>
+              <button type="button" className={cn(BTN, 'self-start')} onClick={() => setDraft((d) => {
+                const company = findCompany(state, p.clientId || companyIdOf(deal));
+                const doc = fillClient(docFrom(null, () => `s-${Math.random().toString(36).slice(2, 10)}`, industryOf(company?.sector || deal.sector)), company?.name || deal.name);
+                return { ...d, sections: doc.sections, cover: d.cover?.headline ? d.cover : doc.cover };
+              })}>Start from the standard document</button>
             )}
             <SectionsEditor sections={draft.sections} readOnly={readOnly} onChange={(sections) => setDraft((d) => ({ ...d, sections }))} />
           </>

@@ -103,7 +103,8 @@ setup steps are in `DEPLOY.md`.
   route (§49). From 0027 (§61–§62) a proposal is a designed document: `cover` / `sections` (`columnsSince`, cleaned by
   `src/lib/proposalDoc.js`), drawn by `proposalPdf()` from `proposalModel().doc` (Preview is the PDF; there is no HTML print
   copy); `proposal_templates` follow Pipeline (view reads, edit writes). Client wording never goes in the repo: its
-  templates are loaded with SQL in the SQL editor.
+  templates are loaded with SQL in the SQL editor. The standard document is worded per industry (§63,
+  `src/lib/industries.js`: `industryOf()` from the company's Industry, `standardDoc()`), generic wording only.
 - **Task templates (0025, `docs/PHASE2.md` §51)**: `task_templates` / `state.templates` (everyone reads, admins write);
   From template adds each task through `applyTemplate` as the person using it, under the board's own rules. Ticking a
   Do-today to-do finishes its task (§50, `toggleTodo`), never the other way round. Rules in `src/lib/templates.js`.

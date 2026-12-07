@@ -2,6 +2,7 @@
 // (0024's policies: view reads, edit writes ⇄ the store's editing('pipeline')).
 import { formatAbn, fullDate, money2 } from './format.js';
 import { cleanCover, cleanSections, coverEyebrow, docFrom } from './proposalDoc.js';
+import { industryByKey, industryOf } from './industries.js';
 
 export const PROPOSAL_STATUS = {
   draft: { label: 'Draft', tone: 'chip' },
@@ -64,14 +65,16 @@ export function fillClient(v, name) {
   return v;
 }
 
-/** A new draft for a deal: from `template` (a proposal template) when given, else AssetStack's standard document
- *  (STANDARD_DOC) with one line at the deal's amount. `[client]` in the template becomes the client's name. */
-export function newProposal({ deal = {}, company = null, proposals = [], me = '', today, makeId = () => '', template = null }) {
+/** A new draft for a deal: from `template` (a proposal template) when given, else AssetStack's standard document for
+ *  `industry` (a key; else the company's or deal's Industry, industryOf()) with one line at the deal's amount. `[client]`
+ *  in either becomes the client's name. */
+export function newProposal({ deal = {}, company = null, proposals = [], me = '', today, makeId = () => '', template = null, industry = '' }) {
   const name = company?.name || deal.name || '';
   const t = template ? fillClient(template, name) : null;
+  const profile = industry ? industryByKey(industry) : industryOf(company?.sector || deal.sector);
   const items = t?.items?.length ? t.items.slice(0, PROPOSAL_LIMITS.items).map((x) => cleanItem({ ...x, id: '' }, makeId))
-    : [cleanItem({ desc: 'AssetStack platform: annual subscription', qty: 1, unit: num(deal.value) }, makeId)];
-  const doc = docFrom(t, makeId);
+    : [cleanItem({ desc: `AssetStack platform: annual subscription${profile.key === 'general' ? '' : ` (${profile.application})`}`, qty: 1, unit: num(deal.value) }, makeId)];
+  const doc = fillClient(docFrom(t, makeId, profile), name);
   return {
     dealId: deal.id || '', clientId: company?.id || deal.companyId || '', number: nextNumber(proposals, today),
     title: (t?.title || (name ? `AssetStack for ${name}` : 'AssetStack proposal')).slice(0, PROPOSAL_LIMITS.title), status: 'draft',

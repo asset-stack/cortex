@@ -4,6 +4,7 @@
 // section, the pricing (the proposal's line items, totals and terms). The PDF (src/lib/proposalPdf.js) draws it; the
 // editor (src/components/crm/Proposals.jsx) edits it; templates (proposal_templates) keep it to start new proposals.
 // Pure (relative imports), so the Node tests check it too.
+import { standardDoc } from './industries.js';
 
 export const DOC_LIMITS = {
   sections: 20, stats: 6, cards: 12, rows: 30, cols: 4,
@@ -82,59 +83,12 @@ export const coverEyebrow = (cover, issuedOn) => {
   return m ? `PROPOSAL · ${MONTHS[Number(m[2]) - 1]} ${m[1]}` : 'PROPOSAL';
 };
 
-/**
- * The starting document for a new proposal when no template is picked: AssetStack's usual structure, with [brackets]
- * where the client's details go. Kept generic here (this repo is public): a client's own wording lives in a template.
- */
-export const STANDARD_DOC = {
-  cover: {
-    headline: 'One live record for every asset',
-    subtitle: 'Consistent condition inspections, a live asset register and long-term capital plans for [portfolio], working alongside [current system].',
-    stats: [{ value: '[number]', label: 'assets on one platform' }, { value: '[price]', label: 'per asset per year, all inclusive' }, { value: 'NSW', label: 'AWS hosting, data stays in Australia' }],
-    partner: 'Lycopodium',
-  },
-  sections: [
-    {
-      eyebrow: 'Executive summary', heading: 'Every asset on one platform, feeding the systems you run',
-      lead: 'AssetStack gives [client] a live, photo-backed record of every asset, and one view across the whole portfolio.',
-      body: '[How inspections work today, and what changes.]\n\n[What the platform then does: maintenance and capital plans, reports, answers from StackAI.]',
-      stats: [{ value: 'Included', label: 'onboarding, data migration and training' }, { value: 'Unlimited', label: 'users' }],
-      cardsTitle: 'The offer at a glance', layout: 'boxes',
-      cards: [{ label: 'Licence', title: '[price] per asset per year' }, { label: 'Onboarding, support and hosting', title: 'Included, no extra fee' }],
-      footnote: 'All prices in AUD, excluding GST.',
-    },
-    {
-      eyebrow: 'Understanding your needs', heading: 'What the platform needs to do', lead: 'This is what you have told us.', layout: 'list',
-      cards: [{ title: 'Consistent inspections', text: 'One standard for every assessor and every cycle.' }, { title: 'Faster capture in the field', text: 'Camera and voice instead of typing.' }, { title: 'A clear migration path', text: 'Existing notes, files and photos moved across.' }],
-      note: 'AssetStack becomes the inspection, AI and planning layer that feeds your existing systems.',
-    },
-    {
-      eyebrow: 'Your questions answered', heading: 'What you asked, and our answers',
-      table: { head: ['Your question', 'Our answer'], rows: [['[Question]', '[Answer]']] },
-    },
-    {
-      eyebrow: 'Staged rollout', heading: 'Proven on your assets before you commit', lead: 'Start with a free sandbox, prove the value in a short pilot, then roll out.', layout: 'stages',
-      cards: [{ label: 'Now', title: 'Sandbox', text: 'Real assets loaded into your own environment', tag: 'Free' }, { label: '[Quarter]', title: 'Pilot', text: 'A sample inspected on AssetStack\nPlans produced', tag: '[fee], credited' },
-        { label: '[Quarter]', title: 'Rollout', text: 'Onboarding in your priority order\nExisting records migrated\nTeams trained', highlight: true }, { label: 'Ongoing', title: 'Live and supported', text: 'Dedicated account manager\n24/7 technical support' }],
-    },
-    {
-      eyebrow: 'Delivery partner', heading: 'Backed by more than 30 years of engineering', tone: 'blue',
-      lead: 'AssetStack is delivered with Lycopodium, an ASX-listed engineering firm founded in Perth in 1992.',
-      stats: [{ value: '1992', label: 'founded in Perth, Western Australia' }, { value: '~1,100', label: 'people across its global business' }],
-    },
-    {
-      eyebrow: 'Pricing and value', heading: 'One price, everything included', lead: 'A single annual subscription covers the full platform, unlimited users, onboarding, training, hosting and support.', pricing: true,
-    },
-    {
-      eyebrow: 'What is included', heading: 'No user, storage or support fees',
-      table: { head: ['Included', 'Year 1', 'Year 2 onward'], rows: [['Onboarding and training', '✓', '–'], ['Dedicated account manager', '✓', '✓'], ['24/7 technical support', '✓', '✓'], ['Unlimited users', '✓', '✓']] },
-      cardsTitle: 'Next steps', layout: 'list', cards: [{ title: '1. Explore the sandbox' }, { title: '2. Agree the pilot and success measures' }, { title: '3. Approve the subscription' }],
-    },
-  ],
-};
+/** AssetStack's standard document, general wording (standardDoc() in src/lib/industries.js writes it per industry). */
+export const STANDARD_DOC = standardDoc('general');
 
-/** A document's cover and sections from a template (or STANDARD_DOC), cleaned and with fresh section ids. */
-export function docFrom(template, makeId = () => '') {
-  const t = template && (template.sections?.length || template.cover?.headline) ? template : STANDARD_DOC;
+/** A document's cover and sections from a template, else the standard document for `industry` (a key or a profile;
+ *  General when none), cleaned and with fresh section ids. */
+export function docFrom(template, makeId = () => '', industry = 'general') {
+  const t = template && (template.sections?.length || template.cover?.headline) ? template : standardDoc(industry);
   return { cover: cleanCover(t.cover), sections: cleanSections((t.sections || []).map((s) => ({ ...s, id: '' })), makeId) };
 }

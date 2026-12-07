@@ -5092,5 +5092,34 @@ await check('proposal documents: cleaned cover and sections (one pricing), templ
   assert.equal(m.doc.footer, 'AssetStack · Rivertown');
 });
 
+await check('industries: a company’s Industry picks its profile; every profile makes a full, clean standard document in its own words', async () => {
+  const ind = await import('../src/lib/industries.js');
+  const docLib = await import('../src/lib/proposalDoc.js');
+  const prop3 = await import('../src/lib/proposals.js');
+  const pick = (s) => ind.industryOf(s).key;
+  assert.deepEqual(['Local government', 'Shire council', 'Community housing', 'Build-to-rent', 'Water and utilities', 'Healthcare', 'Aged care',
+    'Transport', 'Rail', 'Education', 'University', 'Mining', 'Construction', 'Property', 'Defence', 'Government', 'Energy', '', 'Bakery'].map(pick),
+  ['council', 'council', 'housing', 'housing', 'water', 'health', 'health', 'transport', 'transport', 'education', 'education', 'mining', 'property', 'property',
+    'defence', 'defence', 'energy', 'general', 'general']);
+  for (const x of ind.INDUSTRIES) {
+    const doc = ind.standardDoc(x.key);
+    const sections = docLib.cleanSections(doc.sections, () => 'id');
+    assert.equal(sections.length, doc.sections.length, `${x.key}: every section kept`);
+    assert.equal(sections.filter((sec) => sec.pricing).length, 1, `${x.key}: one pricing section`);
+    assert.ok(sections.every((sec) => sec.heading), `${x.key}: every section has a heading`);
+    const all = JSON.stringify(doc);
+    assert.ok(all.includes(x.many) && all.includes(x.stackAi), `${x.key}: its own words`);
+    assert.ok(!/undefined|NaN/.test(all), `${x.key}: nothing missing`);
+  }
+  let n = 0;
+  const mk = () => `k${++n}`;
+  const p = prop3.newProposal({ deal: { id: 'd', name: 'Deal', value: 1 }, company: { id: 'c', name: 'Rivertown Council', sector: 'Local government' }, today: '2026-12-07', makeId: mk });
+  assert.equal(p.cover.headline, 'One live record for every council asset');
+  assert.ok(p.sections[0].lead.includes('Rivertown Council'), '[client] filled');
+  assert.ok(p.items[0].desc.includes('infrastructure asset management'));
+  const h = prop3.newProposal({ deal: { id: 'd', name: 'Deal' }, company: { id: 'c', name: 'Rivertown Council', sector: 'Local government' }, today: '2026-12-07', makeId: mk, industry: 'health' });
+  assert.equal(h.cover.headline, 'One live record for every facility', 'a chosen industry wins');
+});
+
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed');
 process.exit(failures ? 1 : 0);
