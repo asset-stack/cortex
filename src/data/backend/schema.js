@@ -146,6 +146,7 @@ const COLUMNS = {
   proposals: {
     id: 'id', deal_id: 'fk', client_id: 'fk', number: t, title: t, status: t, issued_on: 'date', valid_until: 'date', intro: t, terms: t,
     items: 'json', gst: 'bool', created_by: 'fk', sent_at: 'ts', decided_at: 'ts', created_at: 'ts', cover: 'json', sections: 'json',
+    opened_at: 'ts', last_opened_at: 'ts', open_count: 'int',
   },
   // Proposal templates (0027, §62): Pipeline view reads, edit writes.
   proposal_templates: {
@@ -226,7 +227,11 @@ export const TABLES = [
   { name: 'my_list', key: byId, since: '0017_my_list.sql' }, // after profiles; the database has only your own rows
   { name: 'list_views', key: byId, since: '0024_crm_more.sql' }, // the same: your own views only (§47)
   // After deals and clients (§48).
-  { name: 'proposals', key: byId, since: '0024_crm_more.sql', setNull: { deal_id: 'deals', client_id: 'clients' }, columnsSince: DOC_0027 },
+  {
+    name: 'proposals', key: byId, since: '0024_crm_more.sql', setNull: { deal_id: 'deals', client_id: 'clients' }, columnsSince: DOC_0027,
+    // When an emailed proposal was opened (0028, §64): set only by the database's proposal_opened().
+    serverColumns: ['opened_at', 'last_opened_at', 'open_count'], serverSince: '0028_proposal_tracking.sql',
+  },
   { name: 'proposal_templates', key: byId, since: '0027_proposal_docs.sql' },
   // After profiles, clients, client_contacts and deals; the database has only your own rows.
   { name: 'inbox_suggestions', key: byId, since: '0020_inbox.sql' },
@@ -487,6 +492,7 @@ export function flatten(state) {
     issued_on: x.issuedOn || null, valid_until: x.validUntil || null, intro: x.intro, terms: x.terms, items: x.items || [], gst: x.gst !== false,
     created_by: x.createdBy || null, sent_at: x.sentAt || null, decided_at: x.decidedAt || null, created_at: x.createdAt || null,
     cover: x.cover && typeof x.cover === 'object' && !Array.isArray(x.cover) ? x.cover : {}, sections: Array.isArray(x.sections) ? x.sections : [],
+    opened_at: x.openedAt || null, last_opened_at: x.lastOpenedAt || null, open_count: x.openCount || 0,
   }));
   (state.proposalTemplates || []).forEach((x) => put('proposal_templates', {
     id: x.id, name: x.name, title: x.title, intro: x.intro, terms: x.terms, items: x.items || [], gst: x.gst !== false,
@@ -709,6 +715,7 @@ export function assemble(rowsByTable, { me } = {}) {
       issuedOn: x.issued_on ?? '', validUntil: x.valid_until ?? '', intro: x.intro ?? '', terms: x.terms ?? '',
       items: Array.isArray(x.items) ? x.items : [], gst: x.gst !== false, createdBy: x.created_by ?? '', sentAt: x.sent_at ?? '',
       decidedAt: x.decided_at ?? '', createdAt: x.created_at ?? '',
+      openedAt: x.opened_at ?? '', lastOpenedAt: x.last_opened_at ?? '', openCount: Number(x.open_count) || 0,
       cover: x.cover && typeof x.cover === 'object' && !Array.isArray(x.cover) ? x.cover : {}, sections: Array.isArray(x.sections) ? x.sections : [],
     })),
     proposalTemplates: all('proposal_templates').sort((a, b) => cmp(a.name || '', b.name || '') || cmp(a.id, b.id)).map((x) => ({

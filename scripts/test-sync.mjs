@@ -221,9 +221,11 @@ const fixture = () => ({
     { id: 'pr-2', dealId: 'd-1', clientId: '', number: 'P-2026-002', title: 'Pilot', status: 'sent', issuedOn: '2026-10-23', validUntil: '2026-11-22',
       intro: 'Thanks for the time.', terms: 'Prices in AUD.', items: [{ id: 'li-1', desc: 'Licence', qty: 1, unit: 12000 }], gst: true, createdBy: U1,
       sentAt: '2026-10-23T03:00:00.000Z', decidedAt: '', createdAt: '2026-10-23T02:00:00.000Z',
+      openedAt: '2026-10-24T01:00:00.000Z', lastOpenedAt: '2026-10-25T01:00:00.000Z', openCount: 2,
       cover: { headline: 'One record', stats: [{ value: '5', label: 'states' }] }, sections: [{ id: 's1', heading: 'Summary', cards: [{ title: 'A' }] }] },
     { id: 'pr-1', dealId: '', clientId: '', number: 'P-2026-001', title: 'Draft', status: 'draft', issuedOn: '', validUntil: '', intro: '', terms: '',
-      items: [], gst: false, createdBy: '', sentAt: '', decidedAt: '', createdAt: '2026-10-22T02:00:00.000Z', cover: {}, sections: [] },
+      items: [], gst: false, createdBy: '', sentAt: '', decidedAt: '', createdAt: '2026-10-22T02:00:00.000Z', openedAt: '', lastOpenedAt: '', openCount: 0,
+      cover: {}, sections: [] },
   ],
   // Proposal templates (0027), by name.
   proposalTemplates: [
@@ -1521,7 +1523,9 @@ await check('sync: columns a migration adds to existing tables (0018) are left o
 });
 
 await check('sync: columns only the database sets (serverColumns, 0023) are read into state and never sent', async () => {
-  assert.deepEqual(TABLES.filter((t) => t.serverColumns).map((t) => [t.name, t.serverColumns]), [['deals', ['created_at', 'stage_at', 'closed_at', 'lost_from']]]);
+  assert.deepEqual(TABLES.filter((t) => t.serverColumns).map((t) => [t.name, t.serverColumns]), [
+    ['deals', ['created_at', 'stage_at', 'closed_at', 'lost_from']], ['proposals', ['opened_at', 'last_opened_at', 'open_count']],
+  ]);
   const { sb, sync } = setup({ deals: [{ id: 'd1', name: 'D', value: 0, position: 0, stage: 'Demos', stage_at: '2026-11-01T00:00:00Z', created_at: '2026-10-01T00:00:00Z', closed_at: null, lost_from: '' }] });
   const rows = await sync.loadAll();
   const st = assemble(rows, { me: 'u1' }).deals[0];
@@ -5047,6 +5051,43 @@ await check('deal follow-ups: open deals you own with no activity for two weeks,
   assert.deepEqual(fu.followUps(st, 'u1', '2026-12-07', { snoozes: { d4: '2026-12-07' } }).map((x) => x.deal.id), ['d4', 'd1'], 'a snooze ending today is over');
   assert.equal(fu.snoozeUntil('2026-12-07'), '2026-12-14');
   assert.deepEqual(fu.liveSnoozes({ a: '2026-12-08', b: '2026-12-01', c: 'x' }, '2026-12-07'), { a: '2026-12-08' });
+});
+
+await check('proposal tracking (§64): proposals waiting on an answer 5+ days are their deal owner\'s (admins: unowned; no deal: the maker), opens are news for two weeks; bell and brief', async () => {
+  const fu = await import('../src/lib/followUps.js');
+  const nt = await import('../src/lib/notifications.js');
+  const br = await import('../src/lib/brief.js');
+  const st = {
+    me: 'u1', users: [{ id: 'u1', role: 'staff', active: true }, { id: 'a1', role: 'admin', active: true }], clients: [{ id: 'c1', name: 'Coastline' }],
+    moduleAccess: [], boards: [],
+    deals: [
+      { id: 'd1', name: 'Riverbend', stage: 'Proposal sent', contact: 'u1' },
+      { id: 'd2', name: 'Nobody', stage: 'Demos', contact: '' },
+      { id: 'd3', name: 'Won', stage: 'Won', clientId: 'c1', contact: 'u1' },
+    ],
+    proposals: [
+      { id: 'p1', dealId: 'd1', number: 'P-1', status: 'sent', sentAt: '2026-11-30T09:00:00Z', lastOpenedAt: '2026-12-06T08:00:00Z', openCount: 3 },
+      { id: 'p2', dealId: 'd2', number: 'P-2', status: 'sent', sentAt: '2026-11-20T09:00:00Z' },
+      { id: 'p3', dealId: 'd3', number: 'P-3', status: 'sent', sentAt: '2026-11-01T09:00:00Z' },
+      { id: 'p4', dealId: '', clientId: 'c1', createdBy: 'u1', number: 'P-4', status: 'sent', sentAt: '2026-12-04T09:00:00Z', lastOpenedAt: '2026-11-01T08:00:00Z' },
+      { id: 'p5', dealId: 'd1', number: 'P-5', status: 'accepted', sentAt: '2026-11-01T09:00:00Z', decidedAt: '2026-11-02T00:00:00Z' },
+      { id: 'p6', dealId: 'd1', number: 'P-6', status: 'draft' },
+    ],
+  };
+  const today = '2026-12-07';
+  assert.deepEqual(fu.proposalFollowUps(st, 'u1', today).map((x) => `${x.proposal.id}:${x.days}`), ['p1:7'], 'a closed deal has its answer; 3 days is too soon');
+  assert.deepEqual(fu.proposalFollowUps(st, 'u1', '2026-12-10').map((x) => x.proposal.id), ['p1', 'p4'], 'no deal: its maker');
+  assert.deepEqual(fu.proposalFollowUps(st, 'a1', today).map((x) => x.proposal.id), ['p2'], 'admins: deals with no owner');
+  assert.deepEqual(fu.proposalFollowUps(st, 'u1', today, { snoozes: { 'p:p1': '2026-12-10' } }), []);
+  assert.equal(fu.proposalFor(st, st.proposals[3]), 'Coastline');
+  const now = Date.parse('2026-12-07T12:00:00Z');
+  assert.deepEqual(fu.proposalOpens(st, 'u1', now).map((x) => x.proposal.id), ['p1'], 'an open older than two weeks is not news');
+  assert.deepEqual(fu.proposalOpens(st, 'a1', now), []);
+  const list = nt.notificationsFor(st, 'u1', { waiting: fu.proposalFollowUps(st, 'u1', today), opens: fu.proposalOpens(st, 'u1', now), today, todayTs: '2026-12-07T00:00:00.000Z', now });
+  assert.deepEqual(list.map((n) => `${n.kind}:${n.proposal.id}`), ['waiting:p1', 'opened:p1'], 'newest first: the day\'s reminder, then yesterday\'s open');
+  assert.equal(list[0].text, '7');
+  const brief = br.morningBrief({ ...st, moduleAccess: [] }, { today, me: 'u1' });
+  assert.ok(brief.some((x) => x.id === 'proposals' && x.text === 'No answer to proposal P-1 for Riverbend after 7 days' && x.href === '#/pipeline/d1'), JSON.stringify(brief));
 });
 
 await check('proposal documents: cleaned cover and sections (one pricing), templates fill [client], save as template, duplicate keeps the document', async () => {

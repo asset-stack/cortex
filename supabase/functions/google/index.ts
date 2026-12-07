@@ -18,7 +18,11 @@
 //                                                          calendar connect turns sharing on: rpc calendar_share), or
 //                                                          for a mailbox <origin>/#/settings?tab=outreach&gmail=…&mailbox=…
 //                                                          (rpc outreach_gmail_connect; never google_save)
-//   POST send     {to, subject, text, attachment?}       → {id, from}: sent from the caller's own Gmail
+//   POST send     {to, subject, text, attachment?, track?} → {id, from}: sent from the caller's own Gmail; with track (a
+//                                                          proposal's token, 0028) the email also has an HTML copy with
+//                                                          a 1×1 image from GET open
+//   GET  open     ?t=<token>                             → a 1×1 GIF, always; counts an open of that proposal (rpc
+//                                                          proposal_opened, secret key). No caller, nothing logged
 //   POST contract {template, folder, name, replacements} → {id, name, url}: the template copied into the folder, filled in
 //   POST outreach-sync {}                                → {ok, stats}: the outreach agent's sheet into outreach_emails,
 //                                                          then its Summary, Notes and mailbox tabs written back
@@ -103,7 +107,7 @@ const MAX_CELL = 50000; // Google Sheets' limit per cell
 
 const ROUTES = {
   connect: 'POST', callback: 'GET', send: 'POST', contract: 'POST', 'outreach-sync': 'POST', 'calendar-sync': 'POST', 'outreach-gmail-sync': 'POST',
-  'inbox-triage': 'POST', 'inbox-draft': 'POST', cron: 'POST',
+  'inbox-triage': 'POST', 'inbox-draft': 'POST', cron: 'POST', open: 'GET',
 };
 const EXPIRED = 'This sign-in link has expired. Go back to Cortex and try again.';
 const NOT_CONNECTED = 'Connect your Google account in Settings first.';
@@ -311,7 +315,7 @@ function randomBoundary() {
 
 /** A multipart/mixed message with CRLF line endings: a UTF-8 text part and, optionally, one PDF
  *  ({ filename, bytes }). Every header value must already be validated (no CR/LF). */
-export function buildMime({ fromName = '', fromEmail, to, subject, text = '', attachment = null, boundary = randomBoundary() }) {
+export function buildMime({ fromName = '', fromEmail, to, subject, text = '', html = '', attachment = null, boundary = randomBoundary() }) {
   const recipients = to.join(', ');
   const lines = [
     `From: ${mailbox(fromName, fromEmail)}`,
@@ -321,11 +325,20 @@ export function buildMime({ fromName = '', fromEmail, to, subject, text = '', at
     `Content-Type: multipart/mixed; boundary="${boundary}"`,
     '',
     `--${boundary}`,
-    'Content-Type: text/plain; charset=UTF-8',
-    'Content-Transfer-Encoding: base64',
-    '',
-    wrap76(toBase64(String(text).replace(/\r\n|\r|\n/g, '\r\n'))),
   ];
+  const plain = ['Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', wrap76(toBase64(String(text).replace(/\r\n|\r|\n/g, '\r\n')))];
+  if (html) {
+    // The text and an HTML copy of it, as alternatives (base64 bodies, so the boundary never occurs in them).
+    const alt = `alt_${boundary}`;
+    lines.push(
+      `Content-Type: multipart/alternative; boundary="${alt}"`, '',
+      `--${alt}`, ...plain,
+      `--${alt}`, 'Content-Type: text/html; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', wrap76(toBase64(html)),
+      `--${alt}--`,
+    );
+  } else {
+    lines.push(...plain);
+  }
   if (attachment) {
     lines.push(
       `--${boundary}`,
@@ -365,8 +378,11 @@ export function emailFromBody(body) {
   if (typeof text !== 'string') throw new HttpError(400, 'The message must be text.');
   if (text.length > MAX_TEXT) throw new HttpError(400, 'The message is too long.');
 
+  // A proposal's open-tracking token (0028): a UUID or nothing.
+  const track = typeof body.track === 'string' && UUID.test(body.track) ? body.track.toLowerCase() : '';
+
   const a = body.attachment;
-  if (a == null) return { to, subject, text, attachment: null };
+  if (a == null) return { to, subject, text, attachment: null, track };
   if (typeof a !== 'object' || a.type !== 'application/pdf' || typeof a.content !== 'string') {
     throw new HttpError(400, 'The attachment must be a PDF.');
   }
@@ -385,7 +401,35 @@ export function emailFromBody(body) {
   if (bytes.length < 5 || String.fromCharCode(...bytes.subarray(0, 4)) !== '%PDF') {
     throw new HttpError(400, 'The attachment must be a PDF.');
   }
-  return { to, subject, text, attachment: { filename, bytes } };
+  return { to, subject, text, attachment: { filename, bytes }, track };
+}
+
+// The 1×1 image an emailed proposal carries (0028).
+const PIXEL = Uint8Array.from(atob('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'), (c) => c.charCodeAt(0));
+export const openUrl = (cfg, token) => `${cfg.url}/functions/v1/google/open?t=${token}`;
+const escHtml = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+/** The email's text as HTML (escaped, line breaks kept), with the open image at the end. */
+export function trackedHtml(text, src) {
+  const body = escHtml(text).replace(/\r\n|\r|\n/g, '<br>\r\n');
+  return `<!DOCTYPE html><html><body><div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5">${body}</div>`
+    + `<img src="${escHtml(src)}" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0"></body></html>`;
+}
+
+/** An open of an emailed proposal: counts it (rpc proposal_opened) and answers with the image, whatever happens. */
+async function opened(url, cfg, fetch) {
+  const token = str(url.searchParams.get('t')).toLowerCase();
+  if (UUID.test(token) && cfg.url && cfg.secretKey) {
+    try {
+      await fetch(`${cfg.url}/rest/v1/rpc/proposal_opened`, {
+        method: 'POST', headers: { ...keyHeaders(cfg.secretKey), 'Content-Type': 'application/json' }, body: JSON.stringify({ p_token: token }),
+      });
+    } catch { /* the reader still gets the image */ }
+  }
+  return new Response(PIXEL, {
+    status: 200,
+    headers: { 'Content-Type': 'image/gif', 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0', 'Referrer-Policy': 'no-referrer' },
+  });
 }
 
 // ── Drive ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -738,7 +782,8 @@ async function callback(url, cfg, fetch) {
 async function send(body, me, cfg, fetch) {
   const message = emailFromBody(body);
   const { token, email } = await googleAccess(cfg, fetch, me);
-  const mime = buildMime({ fromName: me.name, fromEmail: email, ...message });
+  const html = message.track ? trackedHtml(message.text, openUrl(cfg, message.track)) : '';
+  const mime = buildMime({ fromName: me.name, fromEmail: email, ...message, html });
   const sent = await google(fetch, GMAIL_SEND, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -2559,6 +2604,8 @@ export async function handle(req, { env = {}, fetch = globalThis.fetch, limits =
   const method = Object.hasOwn(ROUTES, route) ? ROUTES[route] : '';
   if (!method) return json(404, { error: 'Not found.' }, origin);
   if (req.method !== method) return json(405, { error: 'Method not allowed.' }, origin, { Allow: `${method}, OPTIONS` });
+
+  if (route === 'open') return opened(url, cfg, fetch); // the open image needs no Google, and never fails
 
   const missing = missingSettings(cfg);
   if (missing.length) {

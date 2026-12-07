@@ -3738,5 +3738,53 @@ await check('kimi: MOONSHOT_API_KEY works too; KIMI_BASE_URL (https only) moves 
   assert.equal(r.to(`${RPC}/inbox_save`).length, 0);
 });
 
+await check('send with track (0028): the text and an HTML copy with the 1×1 open image, as alternatives; the PDF still attached', async () => {
+  const token = '0f8e2a3c-1b2d-4e5f-8a9b-0c1d2e3f4a5b';
+  const r = await run('send', { body: email({ text: 'Hi <Pat> & team,\nThe proposal is attached.', track: token.toUpperCase() }) });
+  assert.equal(r.status, 200);
+  const m = parseMime(Buffer.from(r.to(GMAIL)[0].json().raw, 'base64url').toString('utf8'));
+  assert.equal(m.parts.length, 2);
+  const [alt, pdf] = m.parts;
+  const ab = alt.headers['content-type'].match(/^multipart\/alternative; boundary="(alt_cortex-[0-9a-f]{32})"$/)[1];
+  const inner = alt.content.split(`--${ab}`);
+  assert.equal(inner.at(-1), '--', 'closed');
+  const [plain, html] = inner.slice(1, -1).map((c) => { const j = c.indexOf('\r\n\r\n'); return { head: c.slice(2, j), body: c.slice(j + 4).replace(/\r\n$/, '') }; });
+  assert.match(plain.head, /text\/plain; charset=UTF-8/);
+  assert.equal(assertWrapped(plain.body, 'text').toString('utf8'), 'Hi <Pat> & team,\r\nThe proposal is attached.');
+  assert.match(html.head, /text\/html; charset=UTF-8/);
+  const h = assertWrapped(html.body, 'html').toString('utf8');
+  assert.ok(h.includes('Hi &lt;Pat&gt; &amp; team,<br>'), h);
+  assert.ok(h.includes(`<img src="${SUPABASE}/functions/v1/google/open?t=${token}" width="1" height="1" alt=""`), h);
+  assert.match(pdf.headers['content-type'], /^application\/pdf/);
+  // Without track, or with anything but a UUID: no HTML, no image.
+  for (const track of [undefined, 'not-a-token', `${token}"><script>`]) {
+    const plainOnly = parseMime(Buffer.from((await run('send', { body: email({ track }) })).to(GMAIL)[0].json().raw, 'base64url').toString('utf8'));
+    assert.equal(plainOnly.parts[0].headers['content-type'], 'text/plain; charset=UTF-8', String(track));
+  }
+});
+
+await check('open (0028): a 1×1 GIF for anyone, never cached; a UUID token is counted with the secret key, anything else is not; never fails', async () => {
+  const token = '0f8e2a3c-1b2d-4e5f-8a9b-0c1d2e3f4a5b';
+  const gif = (r) => {
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('content-type'), 'image/gif');
+    assert.match(r.headers.get('cache-control'), /no-store/);
+  };
+  const ok = await run('open', { method: 'GET', auth: '', origin: '', query: `?t=${token}`, routes: { [`${REST}/rpc/proposal_opened`]: () => reply(200, 1) } });
+  gif(ok);
+  const [c] = ok.to(`${REST}/rpc/proposal_opened`);
+  assert.deepEqual(c.json(), { p_token: token });
+  assert.equal(c.headers.get('apikey'), 'sb_secret_test');
+  for (const query of ['', '?t=', '?t=abc', `?t=${token}x`]) {
+    const r = await run('open', { method: 'GET', auth: '', origin: '', query });
+    gif(r);
+    assert.equal(r.calls.length, 0, query);
+  }
+  // The database down, or Google not set up: still the image.
+  gif(await run('open', { method: 'GET', auth: '', origin: '', query: `?t=${token}`, routes: { [`${REST}/rpc/proposal_opened`]: () => { throw new Error('down'); } } }));
+  gif(await run('open', { method: 'GET', auth: '', origin: '', query: `?t=${token}`, env: { ...ENV, GOOGLE_CLIENT_ID: '' }, routes: { [`${REST}/rpc/proposal_opened`]: () => reply(200, 0) } }));
+  assert.equal((await run('open', { method: 'POST', auth: '', origin: '' })).status, 405);
+});
+
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed');
 process.exit(failures ? 1 : 0);

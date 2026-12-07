@@ -883,7 +883,7 @@ function crmMoreDemo(data) {
       id: id('pr'), dealId: harbour.id, clientId: harbour.companyId || '', number: `P-${year}-001`, title: 'AssetStack for Harbour Construction',
       status: 'sent', issuedOn: day(9), validUntil: day(-21),
       intro: 'Thanks for the walkthrough of the yard and fleet. This covers the register for plant and site assets, condition inspections from the field app, and the first year of capital planning.',
-      terms, gst: true, createdBy: 'david', sentAt: ago(9), decidedAt: '', createdAt: ago(10),
+      terms, gst: true, createdBy: 'david', sentAt: ago(9), decidedAt: '', createdAt: ago(10), openedAt: ago(8), lastOpenedAt: ago(2), openCount: 3,
       items: [
         { id: id('li'), desc: 'AssetStack platform: annual subscription (up to 25 users)', qty: 1, unit: 120000 },
         { id: id('li'), desc: 'Asset register set-up and data load', qty: 1, unit: 45000 },

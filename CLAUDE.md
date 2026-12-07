@@ -16,7 +16,7 @@ setup steps are in `DEPLOY.md`.
 - Keep demo mode working. Without `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` the app runs on localStorage
   and seed data, and CI builds it that way (no env vars), so the build must never require them.
 - Supabase schema changes go in a new numbered file in `supabase/migrations/` (`0003_….sql`, …). **Never edit a
-  migration that has been applied** (`0001`–`0013` and `0015`–`0027` are live in production; `0014` was skipped:
+  migration that has been applied** (`0001`–`0013` and `0015`–`0027` are live in production, `0028` waiting to run; `0014` was skipped:
   0016 drops what it adds, so never run it there): fix forward in the next file (`0018_….sql`). A migration must never mention `module_level` unless it redefines it
   (`scripts/test-sync.mjs` reads the staff defaults from the newest file that does). Every table
   keeps row-level security on with policies that require `is_staff()` (directly or through `is_admin()` /
@@ -104,7 +104,9 @@ setup steps are in `DEPLOY.md`.
   `src/lib/proposalDoc.js`), drawn by `proposalPdf()` from `proposalModel().doc` (Preview is the PDF; there is no HTML print
   copy); `proposal_templates` follow Pipeline (view reads, edit writes). Client wording never goes in the repo: its
   templates are loaded with SQL in the SQL editor. The standard document is worded per industry (§63,
-  `src/lib/industries.js`: `industryOf()` from the company's Industry, `standardDoc()`), generic wording only.
+  `src/lib/industries.js`: `industryOf()` from the company's Industry, `standardDoc()`), generic wording only. Opens
+  (0028, §64): `opened_at` / `last_opened_at` / `open_count` are `serverColumns` set only by `proposal_opened()` (the
+  function's `open` route, the image in an emailed proposal's HTML copy); the token stays in `private.proposal_tracks`.
 - **Task templates (0025, `docs/PHASE2.md` §51)**: `task_templates` / `state.templates` (everyone reads, admins write);
   From template adds each task through `applyTemplate` as the person using it, under the board's own rules. Ticking a
   Do-today to-do finishes its task (§50, `toggleTodo`), never the other way round. Rules in `src/lib/templates.js`.

@@ -1187,7 +1187,9 @@ function createActions(mutate, mode) {
         return { p, deal, company: findCompany(s, p.clientId || companyIdOf(deal)), contacts: proposalContacts(s, deal), org: s.org || {} };
       });
       if (!found) return { ok: false, error: 'Only an admin can email a proposal.' };
-      const res = await sendProposalEmail(mode.invoke, { input: found, to, subject, text });
+      // Its open-tracking token (0028); none before 0028 has run, or in demo mode: sent without it.
+      const track = await mode.trackToken(id);
+      const res = await sendProposalEmail(mode.invoke, { input: found, to, subject, text, track });
       if (!res.ok) return res;
       if (found.p.status === 'draft') actions.setProposalStatus(id, 'sent');
       if (found.p.dealId) actions.addEntry({ kind: 'note', dealId: found.p.dealId, body: `Emailed proposal ${found.p.number} to ${to.join(', ')}.` });
@@ -2031,6 +2033,7 @@ function DemoProvider({ children }) {
     removeFile: (path) => { files.current.delete(path); },
     // Google (Gmail, Drive, Docs) needs the server function: live mode only.
     invoke: async () => ({ ok: false, error: 'Google works in live mode only.' }),
+    trackToken: async () => '',
     flush: async () => {},
     takeOutreachSheet: async () => ({ ok: false, error: 'Syncing the sheet works in live mode only.' }),
     googleDisconnect: async () => false,
@@ -2688,6 +2691,15 @@ function LiveProvider({ userId, children }) {
           return { ok: false, error: detail?.error || error.message || 'Google request failed' };
         } catch (e) {
           return { ok: false, error: e?.message || 'Google request failed' };
+        }
+      },
+      // A proposal's open-tracking token (rpc proposal_track_token, 0028). → the token, or '' (not there yet, or refused).
+      trackToken: async (proposalId) => {
+        try {
+          const { data, error } = await supabase.rpc('proposal_track_token', { p_proposal: proposalId });
+          return !error && typeof data === 'string' ? data : '';
+        } catch {
+          return '';
         }
       },
       googleDisconnect: async () => {

@@ -1,19 +1,21 @@
 // The notifications bell (docs/PHASE2.md §53): what needs you, newest first (src/lib/notifications.js), with how many came
 // since you last opened it. Opening it marks them read (on this device, through the store's readPref / writePref).
 import { useMemo, useState } from 'react';
-import { AlarmClock, AtSign, Bell, BellOff, CalendarClock, Check, Handshake, MessageSquare, UserPlus } from 'lucide-react';
+import { AlarmClock, AtSign, Bell, BellOff, CalendarClock, Check, Eye, FileClock, Handshake, MessageSquare, UserPlus } from 'lucide-react';
 import { readPref, useStore, useUsers, writePref } from '@/data/store';
 import { Avatar, Popover } from '@/components/ui';
 import { openChat } from '@/components/chat/ChatDock';
 import { mentionsOf } from '@/components/work/Mentions';
 import { boardHref } from '@/lib/boards';
 import { notificationsFor, unreadCount } from '@/lib/notifications';
-import { SNOOZE_DAYS, followUps, liveSnoozes, snoozeUntil } from '@/lib/followUps';
+import { SNOOZE_DAYS, followUps, liveSnoozes, proposalFollowUps, proposalFor, proposalOpens, proposalSnoozeKey, snoozeUntil } from '@/lib/followUps';
 import { canView } from '@/lib/access';
 import { ago, localYmd, shortDate } from '@/lib/format';
 import { cn } from '@/lib/cn';
 
-const ICONS = { followup: Handshake, mention: AtSign, handed: UserPlus, accepted: Check, update: MessageSquare, due: CalendarClock, overdue: AlarmClock, 'overdue-many': AlarmClock };
+const ICONS = { followup: Handshake, waiting: FileClock, opened: Eye, mention: AtSign, handed: UserPlus, accepted: Check, update: MessageSquare, due: CalendarClock, overdue: AlarmClock, 'overdue-many': AlarmClock };
+// A proposal opens its deal, else its company.
+const proposalHref = (p) => (p.dealId ? `#/pipeline/${encodeURIComponent(p.dealId)}` : p.clientId ? `#/companies/${encodeURIComponent(p.clientId)}` : '#/pipeline');
 const snippet = (t) => { const s = String(t || '').replace(/\s+/g, ' ').trim(); return s.length > 90 ? `${s.slice(0, 88)}…` : s; };
 
 export function useNotifications(snoozes = {}) {
@@ -22,8 +24,11 @@ export function useNotifications(snoozes = {}) {
   const today = localYmd();
   const list = useMemo(() => {
     const todayTs = new Date(`${today}T00:00:00`).toISOString();
-    const followups = canView(state, 'pipeline') ? followUps(state, state.me, today, { snoozes }) : [];
-    return notificationsFor(state, state.me, { mentions: mentionsOf(state, me), followups, today, todayTs });
+    const pipeline = canView(state, 'pipeline');
+    const followups = pipeline ? followUps(state, state.me, today, { snoozes }) : [];
+    const waiting = pipeline ? proposalFollowUps(state, state.me, today, { snoozes }) : [];
+    const opens = pipeline ? proposalOpens(state, state.me) : [];
+    return notificationsFor(state, state.me, { mentions: mentionsOf(state, me), followups, waiting, opens, today, todayTs });
   }, [state, me, today, snoozes]);
   return list;
 }
@@ -33,8 +38,8 @@ export default function Notifications({ className = '' }) {
   const users = useUsers();
   const snoozeKey = `deal-snooze:${state.me}`;
   const [snoozes, setSnoozes] = useState(() => liveSnoozes(readPref(snoozeKey, {}), localYmd()));
-  const snooze = (dealId) => {
-    const next = { ...liveSnoozes(snoozes, localYmd()), [dealId]: snoozeUntil(localYmd()) };
+  const snooze = (key) => {
+    const next = { ...liveSnoozes(snoozes, localYmd()), [key]: snoozeUntil(localYmd()) };
     setSnoozes(next);
     writePref(snoozeKey, next);
   };
@@ -64,6 +69,8 @@ export default function Notifications({ className = '' }) {
     if (n.kind === 'due') return <>Due today: <b>{task}</b></>;
     if (n.kind === 'overdue-many') return <><b>{n.text} tasks overdue</b></>;
     if (n.kind === 'followup') return <>No activity on <b>{n.deal.name}</b> for {n.text} days</>;
+    if (n.kind === 'waiting') return <>No answer to <b>{n.proposal.number || 'a proposal'}</b> for <b>{proposalFor(state, n.proposal)}</b> after {n.text} days</>;
+    if (n.kind === 'opened') return <><b>{proposalFor(state, n.proposal)}</b> opened proposal <b>{n.proposal.number}</b>{n.proposal.openCount > 1 ? ` (${n.proposal.openCount} times)` : ''}</>;
     return <>Overdue since {shortDate(n.text)}: <b>{task}</b></>;
   };
   return (
@@ -97,7 +104,7 @@ export default function Notifications({ className = '' }) {
                     <span className="block text-[13px] leading-snug">{title(n)}</span>
                     {(n.kind === 'mention' || n.kind === 'update') && n.text && <span className="block text-[12.5px] dim">{snippet(n.text)}</span>}
                     <span className="block text-[11.5px] dimmer">
-                      {[n.kind === 'mention' && where, !['due', 'overdue', 'overdue-many', 'followup'].includes(n.kind) && ago(n.ts)].filter(Boolean).join(' · ')}
+                      {[n.kind === 'mention' && where, !['due', 'overdue', 'overdue-many', 'followup', 'waiting'].includes(n.kind) && ago(n.ts)].filter(Boolean).join(' · ')}
                     </span>
                   </span>
                   {fresh && <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#579bfc]" aria-label="New" />}
@@ -113,6 +120,14 @@ export default function Notifications({ className = '' }) {
                         className="mt-2 grid h-8 w-8 shrink-0 place-items-center rounded-full dimmer hover:bg-white/10 hover:text-white"><BellOff className="h-3.5 w-3.5" aria-hidden="true" /></button>
                     </div>
                   )
+                    : n.kind === 'waiting' ? (
+                      <div className="flex items-start gap-1">
+                        <a href={proposalHref(n.proposal)} onClick={() => setOpen(false)} className={cn(cls, 'min-w-0 flex-1')}>{body}</a>
+                        <button type="button" onClick={() => snooze(proposalSnoozeKey(n.proposal.id))} aria-label={`Snooze ${n.proposal.number} for ${SNOOZE_DAYS} days`} title={`Snooze ${SNOOZE_DAYS} days`}
+                          className="mt-2 grid h-8 w-8 shrink-0 place-items-center rounded-full dimmer hover:bg-white/10 hover:text-white"><BellOff className="h-3.5 w-3.5" aria-hidden="true" /></button>
+                      </div>
+                    )
+                    : n.kind === 'opened' ? <a href={proposalHref(n.proposal)} onClick={() => setOpen(false)} className={cls}>{body}</a>
                     : n.kind === 'overdue-many' ? <a href="#/dashboard" onClick={() => setOpen(false)} className={cls}>{body}</a>
                     : n.board ? <a href={boardHref(n.board, n.item.id)} onClick={() => setOpen(false)} className={cls}>{body}</a>
                     : <button type="button" onClick={() => { setOpen(false); openChat(n.channel); }} className={cls}>{body}</button>}

@@ -25,13 +25,18 @@ const BTN = 'inline-flex h-9 items-center gap-1.5 rounded-full chip px-3.5 text-
 
 const ROW = 'flex w-full items-center gap-3 rounded-2xl bg-white/[0.06] p-3 text-left hover:bg-white/10';
 
+// When its reader last opened it (0028, §64): "Opened 3 Dec", "Opened 3 times, last 5 Dec". '' when never.
+const openedText = (p) => (!p.lastOpenedAt ? '' : p.openCount > 1
+  ? `Opened ${p.openCount} times, last ${shortDate(String(p.lastOpenedAt).slice(0, 10))}`
+  : `Opened ${shortDate(String(p.lastOpenedAt).slice(0, 10))}`);
+
 function ProposalRow({ p, extra = '' }) {
   return (
     <>
       <FileText className="h-4 w-4 shrink-0 dim" aria-hidden="true" />
       <span className="min-w-0 flex-1">
         <span className="block truncate font-semibold">{p.title || 'Untitled proposal'}</span>
-        <span className="block text-[12.5px] dim">{[p.number, p.issuedOn && shortDate(p.issuedOn), extra].filter(Boolean).join(' · ')}</span>
+        <span className="block text-[12.5px] dim">{[p.number, p.issuedOn && shortDate(p.issuedOn), extra, openedText(p)].filter(Boolean).join(' · ')}</span>
       </span>
       <span className="shrink-0 text-right">
         <span className="block font-bold tnum">{money2(proposalTotals(p).total)}</span>
@@ -210,7 +215,7 @@ function ProposalEditor({ p, deal, editable, onWin, onRemoved, onOpen }) {
         <div className="flex flex-wrap items-center gap-2">
           <ProposalPill status={p.status} />
           <span className="text-[12.5px] dim">
-            {[p.sentAt && `Sent ${shortDate(p.sentAt.slice(0, 10))}`, p.decidedAt && `${PROPOSAL_STATUS[p.status]?.label} ${shortDate(p.decidedAt.slice(0, 10))}`].filter(Boolean).join(' · ')}
+            {[p.sentAt && `Sent ${shortDate(p.sentAt.slice(0, 10))}`, openedText(p), p.decidedAt && `${PROPOSAL_STATUS[p.status]?.label} ${shortDate(p.decidedAt.slice(0, 10))}`].filter(Boolean).join(' · ')}
           </span>
           <span className="ml-auto flex flex-wrap gap-2">
             <button type="button" onClick={preview} className={BTN}><Eye className="h-3.5 w-3.5" aria-hidden="true" />Preview</button>

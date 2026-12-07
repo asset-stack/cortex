@@ -7,6 +7,8 @@
 //   update    an update on a task you own, by someone else (one that @names you is a mention instead)
 //   due       your open task due today            overdue   your open task due before today (more than three: one line)
 //   followup  a deal of yours with no activity for two weeks (given: followUps(), §60), new at the start of your day
+//   waiting   a proposal of yours sent 5+ days ago with no answer (given: proposalFollowUps(), §64), the same
+//   opened    a proposal of yours opened by its reader (given: proposalOpens(), 0028)
 import { canViewBoard } from './access.js';
 import { dueKey, isWaiting, ownerOf } from './work.js';
 import { mentionedUserIds } from './mentionText.js';
@@ -23,7 +25,7 @@ const ymd = (v) => (/^\d{4}-\d{2}-\d{2}/.test(str(v)) ? str(v).slice(0, 10) : ''
  * `mentions`: the person's mentions (mentionsOf()). `today`: their day; due and overdue count as new at its start
  * (`todayTs`), so they come back once a day while they last.
  */
-export function notificationsFor(state, personId, { mentions = [], followups = [], today = '', todayTs = '', now = Date.now() } = {}) {
+export function notificationsFor(state, personId, { mentions = [], followups = [], waiting = [], opens = [], today = '', todayTs = '', now = Date.now() } = {}) {
   if (!personId) return [];
   const since = new Date(now - NOTIFY_DAYS * 86400000).toISOString();
   const out = mentions.map((m) => ({
@@ -31,6 +33,12 @@ export function notificationsFor(state, personId, { mentions = [], followups = [
   }));
   followups.forEach((f) => out.push({
     id: `f:${f.deal.id}:${today}`, kind: 'followup', ts: str(todayTs), user: '', text: String(f.days), board: null, item: null, channel: '', deal: f.deal,
+  }));
+  waiting.forEach((w) => out.push({
+    id: `w:${w.proposal.id}:${today}`, kind: 'waiting', ts: str(todayTs), user: '', text: String(w.days), board: null, item: null, channel: '', proposal: w.proposal,
+  }));
+  opens.forEach((o) => out.push({
+    id: `po:${o.proposal.id}:${o.ts}`, kind: 'opened', ts: o.ts, user: '', text: '', board: null, item: null, channel: '', proposal: o.proposal,
   }));
   (state?.boards || []).filter((b) => canViewBoard(state, b, personId)).forEach((board) => board.groups.forEach((g) => g.items.forEach((item) => {
     const v = item.values || {};

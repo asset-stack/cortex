@@ -1891,3 +1891,20 @@ name), `autoMap` gives it back to the name.
 - **Rules**: `INDUSTRIES` / `industryByKey()` / `industryOf(sector)` / `standardDoc(industry)` in `src/lib/industries.js`;
   `newProposal({ …, industry })` and `docFrom(template, makeId, industry)`; the store's `addProposal(dealId, templateId,
   industry)`. Generic wording only, never a client's: a client's own document is a template loaded with SQL (§62).
+
+## 64. Proposal tracking: opened, and no answer yet (0028 for opens)
+
+- **What**: a proposal emailed from Cortex says when its reader opens it: its row and drawer read "Opened 5 Dec" or
+  "Opened 3 times, last 5 Dec", and the bell says "Coastline opened proposal P-2026-004". A proposal **sent** five days ago
+  or more with no answer (not accepted or declined, its deal still open) is in the bell ("No answer to P-2026-004 for …
+  after 7 days", snooze for a week) and the morning brief. Both go to the deal's owner (admins: deals with no owner; a
+  proposal with no deal: who made it).
+- **Rules** (opens): `proposals.opened_at` / `last_opened_at` / `open_count` (0028) are the table's `serverColumns`, set
+  only by `proposal_opened(token)` (the secret key; a person's write never changes them, a new proposal starts unopened).
+  Email asks for the proposal's token (`proposal_track_token()`, Pipeline edit; the token lives in
+  `private.proposal_tracks`, out of the app's reach) and the `google` function's `send` adds an HTML copy of the text with a
+  1×1 image from its `open` route, which counts the open and always answers with the image. Nothing about the reader is
+  kept, only when; opens within 10 minutes count once. Mail apps that load images on their own (Apple Mail's privacy
+  protection) or block them can make it early or never: it's a hint, not proof. Before 0028 the email goes without it.
+- **Rules** (no answer): `proposalFollowUps()` / `proposalOpens()` / `looksAfter()` in `src/lib/followUps.js`, the bell's
+  `waiting` and `opened` kinds (`notificationsFor()`), the brief's `proposals` line; snoozes share the deals' (`p:<id>`).

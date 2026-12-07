@@ -55,6 +55,7 @@ const migration24 = await readFile(new URL('supabase/migrations/0024_crm_more.sq
 const migration25 = await readFile(new URL('supabase/migrations/0025_task_templates.sql', root), 'utf8');
 const migration26 = await readFile(new URL('supabase/migrations/0026_task_order_moves.sql', root), 'utf8');
 const migration27 = await readFile(new URL('supabase/migrations/0027_proposal_docs.sql', root), 'utf8');
+const migration28 = await readFile(new URL('supabase/migrations/0028_proposal_tracking.sql', root), 'utf8');
 const setupAdmins = await readFile(new URL('supabase/setup-admins.sql', root), 'utf8');
 
 // The parts of a Supabase project the migration relies on. auth.uid() / auth.jwt() read the same
@@ -7229,6 +7230,68 @@ async function phase27(ctx) {
   return ctx;
 }
 
+async function phase28(ctx) {
+  const { boss, hello } = ctx;
+  // 142. 0028 runs on top, whole, again and statement by statement. An emailed proposal's opens: a token per proposal
+  // (Pipeline edit asks; nobody reads the table), proposal_opened() for the secret key only (10 minutes count once), and
+  // a person's write never changes the opens (a new or duplicated proposal starts unopened).
+  await as(null);
+  const run = async () => db.exec(migration28).then((r) => ({ error: null, done: r.at(-1)?.rows?.[0]?.done ?? null }),
+    async (e) => { await db.exec('rollback').catch(() => {}); return { error: e.message, done: null }; });
+  const first = await run();
+  const second = await run();
+  const splitErrors = await runSplit(db, migration28, { continueOnError: true });
+  if (first.error) { check('142. 0028 runs', false, first); return null; }
+  const res = {};
+  await as(boss);
+  const p = await one("insert into proposals (title, opened_at, open_count) values ('Tracked', now(), 9) returning id, opened_at, open_count");
+  res.startsUnopened = p.opened_at === null && p.open_count === 0;
+  const token = (await one('select public.proposal_track_token($1) as t', [p.id])).t;
+  res.sameToken = (await one('select public.proposal_track_token($1) as t', [p.id])).t === token && typeof token === 'string';
+  res.noProposal = (await one("select public.proposal_track_token('00000000-0000-0000-0000-000000000000') as t")).t;
+  res.tableHidden = (await error('select * from private.proposal_tracks')) !== null;
+  res.staffCantOpen = (await error('select public.proposal_opened($1)', [token])) !== null;
+  // Staff with Pipeline view only get no token.
+  await as(null);
+  const accessBefore = await rows("select user_id, module, level from module_access where user_id = $1 and module = 'pipeline'", [hello]);
+  await db.query("delete from module_access where user_id = $1 and module = 'pipeline'", [hello]);
+  await db.query("insert into module_access (user_id, module, level) values ($1, 'pipeline', 'view')", [hello]);
+  await as(hello);
+  res.viewToken = (await one('select public.proposal_track_token($1) as t', [p.id])).t;
+  await as(null);
+  await db.query("delete from module_access where user_id = $1 and module = 'pipeline'", [hello]);
+  for (const a of accessBefore) await db.query('insert into module_access (user_id, module, level) values ($1, $2, $3)', [a.user_id, a.module, a.level]);
+  // The google function's open route: the secret key, no signed-in person.
+  await db.exec('set role service_role');
+  await db.query("select set_config('request.jwt.claim.sub', '', false)");
+  res.firstOpen = (await one('select public.proposal_opened($1) as n', [token])).n;
+  res.reloaded = (await one('select public.proposal_opened($1) as n', [token])).n;
+  res.unknown = (await one("select public.proposal_opened('00000000-0000-0000-0000-000000000000') as n")).n;
+  await db.exec('reset role');
+  await db.query("update proposals set last_opened_at = now() - interval '11 minutes' where id = $1", [p.id]);
+  await db.exec('set role service_role');
+  res.later = (await one('select public.proposal_opened($1) as n', [token])).n;
+  await as(boss);
+  const after = await one('select opened_at is not null as opened, open_count from proposals where id = $1', [p.id]);
+  res.count = after.open_count;
+  const kept = await one("update proposals set opened_at = null, last_opened_at = null, open_count = 0, title = 'Edited' where id = $1 returning open_count, opened_at is not null as opened, title", [p.id]);
+  res.personCantReset = kept.open_count === 2 && kept.opened && kept.title === 'Edited';
+  await as(null);
+  await db.query('delete from proposals where id = $1', [p.id]);
+  res.tokenGone = (await one('select count(*)::int as n from private.proposal_tracks where proposal_id = $1', [p.id])).n;
+  res.grants = await one(`select has_function_privilege('anon', 'public.proposal_opened(uuid)', 'execute') as anon_open,
+    has_function_privilege('authenticated', 'public.proposal_opened(uuid)', 'execute') as user_open,
+    has_function_privilege('service_role', 'public.proposal_opened(uuid)', 'execute') as service_open,
+    has_function_privilege('anon', 'public.proposal_track_token(uuid)', 'execute') as anon_token`);
+  check('142. 0028: an emailed proposal\'s opens — a token for Pipeline edit, counted only by the secret key (10 minutes once), never changed by a person',
+    first.error === null && second.error === null && !splitErrors.length && first.done === 'Cortex 0028 applied'
+      && stable(res) === stable({ startsUnopened: true, sameToken: true, noProposal: null, tableHidden: true, staffCantOpen: true, viewToken: null,
+        firstOpen: 1, reloaded: 0, unknown: 0, later: 1, count: 2, personCantReset: true, tokenGone: 0,
+        grants: { anon_open: false, user_open: false, service_open: true, anon_token: false } }),
+    { res, splitErrors, second });
+  return ctx;
+}
+
 // An unexpected exception (e.g. a policy now raising where a check expected 0 rows) is a failure too.
 try {
   const ctx = await main();
@@ -7258,7 +7321,8 @@ try {
   const ctx25 = ctx24 && await phase25(ctx24);
   const ctx26 = ctx25 && await phase26(ctx25);
   const ctx27 = ctx26 && await phase27(ctx26);
-  if (ctx27) await syncWriteCheck(ctx27);
+  const ctx28 = ctx27 && await phase28(ctx27);
+  if (ctx28) await syncWriteCheck(ctx28);
   if (ctx6) await editorRunCheck();
 } catch (e) {
   check('the run finished without an unexpected error', false, e.message);

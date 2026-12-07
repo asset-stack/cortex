@@ -3,7 +3,7 @@
 import { canView, isAdmin } from './access.js';
 import { prioritiesFor } from './work.js';
 import { STUCK_DAYS, daysSince, isOpen, isStuck } from './companies.js';
-import { QUIET_DAYS, followUps } from './followUps.js';
+import { PROPOSAL_WAIT_DAYS, QUIET_DAYS, followUps, proposalFollowUps, proposalFor } from './followUps.js';
 
 const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 864e5);
 
@@ -14,6 +14,7 @@ const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.pa
  * - invoices awaiting approval (admins)
  * - their open deals (or, for admins, any) with no note, meeting or link for 14 days, closing soon or past their close date,
  *   or stuck in one stage for STUCK_DAYS+ days (0023)
+ * - their proposals sent PROPOSAL_WAIT_DAYS+ days ago with no answer (§64)
  */
 export function morningBrief(state, { today, me = state?.me, limit = 6, snoozes = {} } = {}) {
   const out = [];
@@ -44,6 +45,17 @@ export function morningBrief(state, { today, me = state?.me, limit = 6, snoozes 
       out.push({
         id: 'quiet', tone: 'info', href: quiet.length === 1 ? `#/pipeline/${encodeURIComponent(d.id)}` : '#/pipeline',
         text: quiet.length === 1 ? `${d.name} has been quiet for ${days} days` : `${quiet.length} deals quiet for ${QUIET_DAYS}+ days, longest ${d.name} (${days})`,
+      });
+    }
+    // Proposals with no answer (§64), with the same snoozes.
+    const waiting = proposalFollowUps(state, me, today, { snoozes });
+    if (waiting.length) {
+      const { proposal: p, days } = waiting[0];
+      const href = p.dealId ? `#/pipeline/${encodeURIComponent(p.dealId)}` : '#/pipeline';
+      out.push({
+        id: 'proposals', tone: 'info', href: waiting.length === 1 ? href : '#/pipeline',
+        text: waiting.length === 1 ? `No answer to proposal ${p.number} for ${proposalFor(state, p)} after ${days} days`
+          : `${waiting.length} proposals with no answer after ${PROPOSAL_WAIT_DAYS}+ days, longest ${proposalFor(state, p)} (${days})`,
       });
     }
     // Stuck (0023): in one stage for STUCK_DAYS+ days, not already said above.

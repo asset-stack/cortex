@@ -140,6 +140,11 @@ proposal's drawer shows the details only and templates are hidden). Check with
 `select to_regclass('public.proposal_templates');` (named) or the `done` row. A client's own template (real wording) is
 loaded with its own SQL in the SQL editor, never from this repo.
 
+**When a proposal is opened** (`docs/PHASE2.md` §64): run `0028_proposal_tracking.sql` (any time; until then Email sends
+proposals without the tracking image and nothing shows as opened), then redeploy the `google` function (its new `open`
+route; paste `supabase/functions/google/index.ts` as before, JWT verification still off). Check with
+`select to_regprocedure('public.proposal_opened(uuid)');` (named) or the `done` row.
+
 Once 0018 has run, the SuperAdmin's Cortex links every existing deal to its company and outreach contact by
 itself. `0019_crm_backfill.sql` is optional: it does the same in SQL and adds the trigger that gives Closed won on a
 prospect its contract to-do (`docs/PHASE2.md` §31). Check it with

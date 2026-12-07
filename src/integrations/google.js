@@ -89,15 +89,17 @@ export async function makeProposalPdf(input, load = loadProposalPdf) {
   }
 }
 
-/** A proposal and its PDF, from your own Gmail (the route invoices use: admins, gmail.send, nothing new).
+/** A proposal and its PDF, from your own Gmail (the route invoices use: admins, gmail.send, nothing new). With `track`
+ *  (0028) the email says when it's opened.
  *  → { ok } | { ok: false, error } */
-export async function sendProposalEmail(invoke, { input, to, subject, text }, load = loadProposalPdf) {
+export async function sendProposalEmail(invoke, { input, to, subject, text, track = '' }, load = loadProposalPdf) {
   const recipients = cleanRecipients(to);
   if (!recipients.length) return { ok: false, error: 'Add a contact with an email address, or type one.' };
   const pdf = await makeProposalPdf(input, load);
   if (!pdf.ok) return pdf;
   return invoke('google/send', {
     to: recipients, subject: str(subject), text: String(text ?? ''), attachment: { filename: pdf.filename, content: toBase64(pdf.bytes), type: 'application/pdf' },
+    ...(track ? { track } : {}), // its open-tracking token (0028): the function adds the 1×1 image
   });
 }
 
