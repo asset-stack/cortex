@@ -43,7 +43,7 @@ const StatsRows = ({ stats, onChange, readOnly, max = DOC_LIMITS.stats }) => (
   <Rows rows={stats} max={max} make={onChange} readOnly={readOnly} addLabel="Add figure"
     render={(s, i) => (
       <div className="grid grid-cols-[110px_1fr] gap-2">
-        <input className={FIELD} aria-label={`Figure ${i + 1}`} placeholder="8,500" value={s.value || ''} maxLength={DOC_LIMITS.short} readOnly={readOnly}
+        <input className={FIELD} aria-label={`Figure ${i + 1}`} placeholder="1,200" value={s.value || ''} maxLength={DOC_LIMITS.short} readOnly={readOnly}
           onChange={(e) => onChange(stats.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))} />
         <input className={FIELD} aria-label={`Figure ${i + 1} label`} placeholder="homes on one platform" value={s.label || ''} maxLength={DOC_LIMITS.heading} readOnly={readOnly}
           onChange={(e) => onChange(stats.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} />
