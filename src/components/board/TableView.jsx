@@ -163,7 +163,7 @@ function DoneBox({ name, done, readOnly, onChange }) {
   );
 }
 
-export default function TableView({ boardId, schema, groups, onOpen, onAdd, readOnly = false, view = false, rowAction }) {
+export default function TableView({ boardId, schema, groups, onOpen, onAdd, readOnly = false, view = false, rowAction, onKeyMove }) {
   const { state, actions } = useStore();
   const board = findBoard(state, boardId);
   const all = board?.groups || []; // `groups` may be filtered; counts and ends come from the board
@@ -194,9 +194,17 @@ export default function TableView({ boardId, schema, groups, onOpen, onAdd, read
     const at = g.items.map((i) => full.indexOf(i));
     return at.every((n, k) => n >= 0 && (k === 0 || n > at[k - 1]));
   });
+  // In `view` (someone's own Dashboard), `onKeyMove(item, dir, groupItems)` moves it in their personal order instead (§55).
+  const canKeyMove = view ? Boolean(onKeyMove) : structure && inOrder;
   const keyMove = (e, it) => {
-    if (!structure || !inOrder || !e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+    if (!canKeyMove || !e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
     e.preventDefault();
+    if (view) {
+      const shown = groups.find((g) => g.items.some((x) => x.id === it.id))?.items || [];
+      onKeyMove(it, e.key === 'ArrowUp' ? -1 : 1, shown);
+      setRefocus(`t:${it.id}`);
+      return;
+    }
     const to = keyMovePlace(all, it.id, e.key === 'ArrowUp' ? -1 : 1);
     if (!to) return;
     if (collapsed[to.groupId]) setCollapsed((c) => ({ ...c, [to.groupId]: false }));
@@ -274,7 +282,7 @@ export default function TableView({ boardId, schema, groups, onOpen, onAdd, read
                               ) : (
                                 <>
                                   <button ref={keep(tKey)} type="button" onClick={() => onOpen(it.id)} onKeyDown={(e) => keyMove(e, it)}
-                                    aria-keyshortcuts={structure && inOrder ? 'Alt+ArrowUp Alt+ArrowDown' : undefined} title={structure && inOrder ? 'Alt+↑ / Alt+↓ to move' : undefined}
+                                    aria-keyshortcuts={canKeyMove ? 'Alt+ArrowUp Alt+ArrowDown' : undefined} title={canKeyMove ? 'Alt+↑ / Alt+↓ to move' : undefined}
                                     className={cn('text-left font-semibold hover:underline', it.done && 'line-through opacity-60')}>{name}</button>
                                   {it.subtasks.length > 0 && <span className="ml-2 text-[11.5px] dimmer tnum">{it.subtasks.filter((s) => s.done).length}/{it.subtasks.length}</span>}
                                 </>

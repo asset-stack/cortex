@@ -53,6 +53,7 @@ const migration22 = await readFile(new URL('supabase/migrations/0022_schedule.sq
 const migration23 = await readFile(new URL('supabase/migrations/0023_deal_stage_times.sql', root), 'utf8');
 const migration24 = await readFile(new URL('supabase/migrations/0024_crm_more.sql', root), 'utf8');
 const migration25 = await readFile(new URL('supabase/migrations/0025_task_templates.sql', root), 'utf8');
+const migration26 = await readFile(new URL('supabase/migrations/0026_task_order_moves.sql', root), 'utf8');
 const setupAdmins = await readFile(new URL('supabase/setup-admins.sql', root), 'utf8');
 
 // The parts of a Supabase project the migration relies on. auth.uid() / auth.jwt() read the same
@@ -5314,6 +5315,8 @@ async function syncWriteCheck({ david, alice, boss, hello, early, newcomer, boar
       { id: uid(), mailbox: '', pinned: false, body: 'For every mailbox', author: david, createdAt: '2026-10-06T00:00:00.000Z' },
     ],
     outreachSheet: 'https://docs.google.com/spreadsheets/d/1ExampleSyncCheckSheetId0123456789/edit#gid=0',
+    // Personal task orders (0026).
+    taskOrders: [{ id: uid(), user: david, items: ['x1', 'x2'], createdAt: '2026-10-25T00:00:00.000Z' }],
     // Task templates (0025).
     templates: [{ id: uid(), name: 'Sync template', items: [{ name: 'First', priority: 'High', days: 0 }, { name: 'Second', priority: '', days: null }], createdBy: david, createdAt: '2026-10-25T00:00:00.000Z' }],
     // Saved list views and proposals (0024).
@@ -7103,6 +7106,70 @@ async function phase25(ctx) {
   return ctx;
 }
 
+async function phase26(ctx) {
+  const { boss, hello, david, alice } = ctx;
+  // 140. 0026 runs on top, whole, again and statement by statement. A task moves between team boards of different
+  // modules (edit where it is, write where it lands); never onto someone's page; groups still stay in their module.
+  // task_orders: each person's own row only.
+  await as(null);
+  const run = async () => db.exec(migration26).then((r) => ({ error: null, done: r.at(-1)?.rows?.[0]?.done ?? null }),
+    async (e) => { await db.exec('rollback').catch(() => {}); return { error: e.message, done: null }; });
+  const first = await run();
+  const second = await run();
+  const splitErrors = await runSplit(db, migration26, { continueOnError: true });
+  if (first.error) { check('140. 0026 runs', false, first); return null; }
+  const team = async (module) => one(`select b.id, (select g.id from board_groups g where g.board_id = b.id order by g.position limit 1) as grp
+    from boards b where b.module = $1 and b.owner_id is null and exists (select 1 from board_groups g where g.board_id = b.id) order by b.position limit 1`, [module]);
+  const proj = await team('projects');
+  const mkt = await team('marketing');
+  const page = await one(`select b.id, (select g.id from board_groups g where g.board_id = b.id limit 1) as grp from boards b
+    where b.owner_id = $1 and exists (select 1 from board_groups g where g.board_id = b.id) limit 1`, [boss]);
+  const task = (await one("insert into items (board_key, board_id, group_id, name, position) values ('projects', $1, $2, 'Example cross-module move', 99) returning id", [proj.id, proj.grp])).id;
+  const res = {};
+  // Staff who can view but not edit Marketing can't land it there.
+  const accessBefore = await rows("select user_id, module, level from module_access where user_id = $1 and module in ('projects', 'marketing')", [hello]);
+  await db.query("delete from module_access where user_id = $1 and module in ('projects', 'marketing')", [hello]);
+  await db.query("insert into module_access (user_id, module, level) values ($1, 'projects', 'edit'), ($1, 'marketing', 'view')", [hello]);
+  await as(hello);
+  res.viewOnlyLands = (await error('update items set board_id = $2, group_id = $3 where id = $1', [task, mkt.id, mkt.grp])) === null
+    ? (await one('select board_id from items where id = $1', [task])).board_id === mkt.id : false;
+  await as(null);
+  await db.query("delete from module_access where user_id = $1 and module in ('projects', 'marketing')", [hello]);
+  for (const a of accessBefore) await db.query('insert into module_access (user_id, module, level) values ($1, $2, $3)', [a.user_id, a.module, a.level]);
+  await as(boss);
+  res.adminMoves = await affected('update items set board_id = $2, group_id = $3 where id = $1', [task, mkt.id, mkt.grp]);
+  const landed = await one('select board_id, board_key from items where id = $1', [task]);
+  res.landed = landed.board_id === mkt.id && landed.board_key === 'marketing';
+  res.toPage = page ? (await error('update items set board_id = $2, group_id = $3 where id = $1', [task, page.id, page.grp])) !== null : true;
+  const grp = (await one("insert into board_groups (board_key, board_id, name, position) values ('projects', $1, 'Example group', 99) returning id", [proj.id])).id;
+  res.groupAcross = (await error('update board_groups set board_id = $2 where id = $1', [grp, mkt.id])) !== null;
+  await as(null);
+  await db.query('delete from items where id = $1', [task]);
+  await db.query('delete from board_groups where id = $1', [grp]);
+  // task_orders
+  await as(boss);
+  await one(`insert into task_orders (items) values ('["a","b"]') returning id`);
+  res.secondRow = (await error(`insert into task_orders (items) values ('[]')`)) !== null;
+  res.tooLong = (await error('update task_orders set items = $1 where user_id = $2', [JSON.stringify(Array.from({ length: 2001 }, (_, i) => `i${i}`)), boss])) !== null;
+  res.ownUpdate = await affected(`update task_orders set items = '["b","a"]' where user_id = $1`, [boss]);
+  res.forSomeoneElse = (await error('insert into task_orders (user_id, items) values ($1, $2)', [alice, '[]'])) !== null;
+  await as(david);
+  res.superReadsOthers = (await one('select count(*)::int as n from task_orders')).n;
+  res.superUpdatesOthers = await affected(`update task_orders set items = '[]' where user_id = $1`, [boss]);
+  await as(null);
+  res.kept = (await one('select items from task_orders where user_id = $1', [boss])).items.join('');
+  await db.query('delete from task_orders');
+  const pub = (await rows("select tablename from pg_publication_tables where pubname = 'supabase_realtime' and tablename = 'task_orders'")).length;
+  check('140. 0026: a task moves between team boards of any module (edit where it is, write where it lands), never onto a page; '
+    + 'groups stay in their module; task_orders is each person’s own',
+    first.error === null && second.error === null && !splitErrors.length && first.done === 'Cortex 0026 applied'
+      && stable(res) === stable({ viewOnlyLands: false, adminMoves: 1, landed: true, toPage: true, groupAcross: true, secondRow: true, tooLong: true,
+        ownUpdate: 1, forSomeoneElse: true, superReadsOthers: 0, superUpdatesOthers: 0, kept: 'ba' })
+      && pub === 1,
+    { res, splitErrors, second, pub });
+  return ctx;
+}
+
 // An unexpected exception (e.g. a policy now raising where a check expected 0 rows) is a failure too.
 try {
   const ctx = await main();
@@ -7130,7 +7197,8 @@ try {
   const ctx23 = ctx22 && await phase23(ctx22);
   const ctx24 = ctx23 && await phase24(ctx23);
   const ctx25 = ctx24 && await phase25(ctx24);
-  if (ctx25) await syncWriteCheck(ctx25);
+  const ctx26 = ctx25 && await phase26(ctx25);
+  if (ctx26) await syncWriteCheck(ctx26);
   if (ctx6) await editorRunCheck();
 } catch (e) {
   check('the run finished without an unexpected error', false, e.message);

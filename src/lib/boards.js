@@ -67,6 +67,12 @@ export const boardItems = (board) => (board?.groups || []).flatMap((g) => g.item
  *  boards, or within one person's page), so who can see it never changes. same_audience() in 0006. */
 export const sameAudience = (a, b) => Boolean(a && b) && a.module === b.module && (a.owner || '') === (b.owner || '');
 
+/** Whether a task may move from one board to the other (§56): within one person's page, or between team boards; of any
+ *  module once 0026 has run (`crossModule`), before it only within a module. Groups keep sameAudience. same_audience()
+ *  in 0026. */
+export const canMoveTask = (a, b, { crossModule = true } = {}) => Boolean(a && b) && (a.owner || '') === (b.owner || '')
+  && (a.module === b.module || (crossModule && !a.owner));
+
 /**
  * A board's groups with task `itemId` placed in group `toGroupId` just before task `beforeId` (null, or a task that isn't
  * in that group: at its end). Working from "before this task" rather than an index keeps a drop right while search or

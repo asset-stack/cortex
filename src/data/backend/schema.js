@@ -154,6 +154,8 @@ const COLUMNS = {
   },
   // Task templates (0025, §51): everyone reads, admins write. items: [{ name, priority, days }].
   task_templates: { id: 'id', name: t, items: 'json', position: 'int', created_by: 'fk', created_at: 'ts' },
+  // A personal task order (0026, §55): one row per person, private.
+  task_orders: { id: 'id', user_id: 'fk', items: 'json', created_at: 'ts' },
   // The AI inbox (0020, §33): suggestions from the person's own mail. Added by the google function; the app changes
   // status and item_id (Accept, Dismiss) and deletes.
   inbox_suggestions: {
@@ -223,6 +225,7 @@ export const TABLES = [
   { name: 'inbox_suggestions', key: byId, since: '0020_inbox.sql' },
   { name: 'automation_rules', key: byId, since: '0021_rules.sql' },
   { name: 'task_templates', key: byId, since: '0025_task_templates.sql' },
+  { name: 'task_orders', key: byId, since: '0026_task_order_moves.sql' },
   { name: 'client_tasks', key: byId, parent: ['clients', 'client_id'] },
   { name: 'billing_plans', key: byId, parent: ['clients', 'client_id'] }, // before invoices (invoices.plan_id)
   { name: 'invoices', key: byId, parent: ['clients', 'client_id'], setNull: { plan_id: 'billing_plans' } },
@@ -484,6 +487,9 @@ export function flatten(state) {
   (state.templates || []).forEach((x, i) => put('task_templates', {
     id: x.id, name: x.name, items: Array.isArray(x.items) ? x.items : [], position: i, created_by: x.createdBy || null, created_at: x.createdAt || null,
   }));
+  (state.taskOrders || []).forEach((x) => put('task_orders', {
+    id: x.id, user_id: x.user || null, items: Array.isArray(x.items) ? x.items : [], created_at: x.createdAt || null,
+  }));
   (state.inbox || []).forEach((x) => put('inbox_suggestions', {
     id: x.id, user_id: x.user || null, message_id: x.messageId, thread_id: x.threadId, from_name: x.fromName, from_email: x.fromEmail,
     summary: x.summary, task: x.task, due: x.due, priority: x.priority, owner_id: x.owner, company_id: x.companyId, contact_id: x.contactId,
@@ -669,6 +675,9 @@ export function assemble(rowsByTable, { me } = {}) {
     // Task templates (0025), in their order.
     templates: all('task_templates').sort((a, b) => (a.position ?? 0) - (b.position ?? 0) || cmp(a.created_at || '', b.created_at || '') || cmp(a.id, b.id))
       .map((x) => ({ id: x.id, name: x.name, items: Array.isArray(x.items) ? x.items : [], createdBy: x.created_by ?? '', createdAt: x.created_at ?? '' })),
+    // Personal task orders (0026): one per person.
+    taskOrders: all('task_orders').sort((a, b) => cmp(a.id, b.id))
+      .map((x) => ({ id: x.id, user: x.user_id ?? '', items: Array.isArray(x.items) ? x.items : [], createdAt: x.created_at ?? '' })),
     // The AI inbox (0020): newest mail first.
     inbox: all('inbox_suggestions').sort(newest('received_at')).map((x) => ({
       id: x.id, user: x.user_id ?? '', messageId: x.message_id, threadId: x.thread_id, fromName: x.from_name, fromEmail: x.from_email,

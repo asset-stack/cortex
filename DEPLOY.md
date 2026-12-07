@@ -131,6 +131,10 @@ redeploy and no Google change.
 **Task templates** (`docs/PHASE2.md` §51): run `0025_task_templates.sql` (any time; until then Settings → Templates names
 the file and From template is hidden). Check with `select to_regclass('public.task_templates');` (named) or the `done` row.
 
+**Personal task order, moving tasks between modules** (`docs/PHASE2.md` §55–§56): run `0026_task_order_moves.sql` (any
+time; until then the Dashboard keeps the boards' order and a task's Board menu offers only its own module). Check with
+`select to_regclass('public.task_orders');` (named) or the `done` row.
+
 Once 0018 has run, the SuperAdmin's Cortex links every existing deal to its company and outreach contact by
 itself. `0019_crm_backfill.sql` is optional: it does the same in SQL and adds the trigger that gives Closed won on a
 prospect its contract to-do (`docs/PHASE2.md` §31). Check it with

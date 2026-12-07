@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Pencil, Trash2, X } from 'lucide-react';
 import { useStore, useUsers } from '@/data/store';
 import { useAccess } from '@/lib/access';
-import { DEPARTMENTS, MODULE_LABELS, boardHref, boardTitle, departmentOf, findBoard, sameAudience, usedColumns } from '@/lib/boards';
+import { BOARD_MODULES, DEPARTMENTS, MODULE_LABELS, areaOf, boardHref, boardTitle, canMoveTask, departmentOf, findBoard, usedColumns } from '@/lib/boards';
 import { alsoOf, isWaiting, taggable } from '@/lib/work';
 import { itemWord } from '@/data/boards';
 import { Avatar, ClientPicker, ConfirmModal, DealPicker, Drawer, InlineRename, LabelPicker, OwnerPicker, PeoplePicker, QuickAdd } from '@/components/ui';
@@ -25,7 +25,7 @@ function TextField({ value, label, onSave }) {
 }
 
 export default function ItemDrawer({ boardId, schema, itemId, onClose, readOnly = false }) {
-  const { state, actions } = useStore();
+  const { state, actions, missing } = useStore();
   const access = useAccess();
   const users = useUsers();
   const ids = useId();
@@ -48,8 +48,10 @@ export default function ItemDrawer({ boardId, schema, itemId, onClose, readOnly 
   const group = itemId ? board?.groups.find((g) => g.items.some((i) => i.id === itemId)) : null;
   const item = group?.items.find((i) => i.id === itemId) || null;
   const title = item?.name.trim() || 'Untitled task';
-  // Where it can move: this module's boards you can edit (this one first if, oddly, it isn't among them).
-  const boards = board ? state.boards.filter((b) => sameAudience(board, b) && access.canEditBoard(b)) : [];
+  // Where it can move: boards you can edit within one person's page, or team boards (any module once 0026 has run, §56),
+  // this one first if, oddly, it isn't among them.
+  const crossModule = !missing.includes('task_orders');
+  const boards = board ? state.boards.filter((b) => canMoveTask(board, b, { crossModule }) && access.canEditBoard(b)) : [];
   if (board && !boards.includes(board)) boards.unshift(board);
 
   const moveToBoard = (toId) => {
@@ -134,7 +136,13 @@ export default function ItemDrawer({ boardId, schema, itemId, onClose, readOnly 
               <label className="flex min-w-0 flex-col gap-1.5">
                 <span className="text-[12px] dimmer">Board</span>
                 <select className="field !py-1.5" value={board.id} onChange={(e) => moveToBoard(e.target.value)}>
-                  {boards.map((b) => <option key={b.id} value={b.id}>{boardTitle(state, b)}</option>)}
+                  {new Set(boards.map(areaOf)).size > 1
+                    ? BOARD_MODULES.map((m) => boards.some((b) => areaOf(b) === m) && (
+                      <optgroup key={m} label={MODULE_LABELS[m]}>
+                        {boards.filter((b) => areaOf(b) === m).map((b) => <option key={b.id} value={b.id}>{boardTitle(state, b)}</option>)}
+                      </optgroup>
+                    ))
+                    : boards.map((b) => <option key={b.id} value={b.id}>{boardTitle(state, b)}</option>)}
                 </select>
               </label>
             )}
@@ -184,7 +192,7 @@ export default function ItemDrawer({ boardId, schema, itemId, onClose, readOnly 
 
           <section>
             <h3 className="font-bold">Updates</h3>
-            {/* An @Name in an update shows in that person's Dashboard → Mentions; the owner stays as it is. */}
+            {/* An @Name in an update shows in that person's Mentions and puts them on Also on (§57); the owner stays as it is. */}
             {!readOnly && (
               <form className="mt-2 flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); if (update.trim()) { actions.addUpdate(boardId, item.id, update.trim()); setUpdate(''); } }}>
                 <textarea value={update} onChange={(e) => setUpdate(e.target.value)} rows={3} placeholder="Write an update" aria-label="Write an update" className="field resize-none" />

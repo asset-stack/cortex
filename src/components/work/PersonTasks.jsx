@@ -6,6 +6,7 @@ import { useAccess } from '@/lib/access';
 import { boardHref, findBoard } from '@/lib/boards';
 import { MAX_IN_PROGRESS, MAX_URGENT, byBoard, todoForItem, whereOf } from '@/lib/work';
 import { localYmd } from '@/lib/format';
+import { movedOrder, orderOf, personalSorted, withoutIds } from '@/lib/taskOrder';
 import TableView from '@/components/board/TableView';
 import ItemDrawer from '@/components/board/ItemDrawer';
 import { cn } from '@/lib/cn';
@@ -35,9 +36,12 @@ function DoToday({ board, item, personId }) {
  * team-rule note.
  */
 export default function PersonTasks({ rows, personId, title = 'My tasks', empty = 'Nothing assigned.', load, act = false }) {
-  const { state } = useStore();
+  const { state, actions, missing } = useStore();
   const access = useAccess();
   const [open, setOpen] = useState(null); // { boardId, itemId } of the task in the drawer
+  // Your own list keeps your order (§55): Alt+↑/↓ moves a task in it, Board order puts a card back.
+  const ordering = personId === state.me && !missing.includes('task_orders');
+  const order = ordering ? orderOf(state) : [];
   const openBoard = open ? findBoard(state, open.boardId) : null;
   // A task that leaves these tables (Done, another owner) takes its row's controls with it; so does closing
   // the drawer on one. Focus then goes to its card's heading (else the list's), never to the page.
@@ -66,18 +70,33 @@ export default function PersonTasks({ rows, personId, title = 'My tasks', empty 
       {notes.length > 0 && <p className="mt-3 rounded-2xl bg-amber-500/20 px-3 py-2 text-[13px] text-amber-100">{notes.join(' ')}</p>}
       {rows.length === 0 ? <p className="mt-3 rounded-[24px] glass px-5 py-3 dimmer">{empty}</p> : (
         <div className="mt-4 flex flex-col gap-10">
-          {byBoard(rows, state.boards).map(({ board, groups, rows: mine }) => (
+          {byBoard(rows, state.boards).map(({ board, groups, rows: mine }) => {
+            const cardIds = mine.map((r) => r.item.id);
+            const custom = ordering && cardIds.some((id) => order.includes(id));
+            return (
             <section key={board.id} data-card={board.id} aria-labelledby={`card-${board.id}`}>
               <h3 id={`card-${board.id}`} className="flex min-w-0 items-baseline gap-2 text-[19px] font-extrabold">
                 <a href={boardHref(board)} className="min-w-0 break-words hover:underline">{whereOf(state, board).join(' › ')}</a>
                 <span className="text-[12px] font-semibold dimmer tnum">{mine.length}</span>
+                {custom && (
+                  <button type="button" onClick={() => actions.setMyOrder(withoutIds(order, cardIds))} title="Back to the board's order"
+                    className="ml-auto shrink-0 self-center rounded-full chip px-2.5 py-1 text-[12px] font-semibold">Board order</button>
+                )}
               </h3>
               <TableView boardId={board.id} schema={schemaOf(board)} view readOnly={!access.canEditBoard(board)}
-                groups={groups.map(({ group, rows: inGroup }) => ({ ...group, items: inGroup.map((r) => r.item) }))}
+                groups={groups.map(({ group, rows: inGroup }) => {
+                  const items = inGroup.map((r) => r.item);
+                  return { ...group, items: ordering ? personalSorted(items, order) : items };
+                })}
+                onKeyMove={ordering ? (item, dir, shown) => {
+                  const next = movedOrder(order, shown.map((x) => x.id), item.id, dir);
+                  if (next) actions.setMyOrder(next);
+                } : undefined}
                 onOpen={(itemId) => setOpen({ boardId: board.id, itemId })}
                 rowAction={canPlan ? (item) => <DoToday board={board} item={item} personId={personId} /> : undefined} />
             </section>
-          ))}
+            );
+          })}
         </div>
       )}
       {/* A task opens here, read only unless you can edit its board (as on the board and the Calendar). */}

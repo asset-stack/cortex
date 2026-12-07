@@ -49,6 +49,19 @@ export const taggable = (state, board, item) => (state?.users || [])
   .filter((u) => u.active !== false && u.id !== ownerOf(item) && canViewBoard(state, board, u.id)).map((u) => u.id);
 
 /**
+ * Also on from an @Name (§57): the task's Also on after an update by `author` that @names people, adding those who can
+ * be put on it (taggable: active, can see the board, not the owner), never the author, never as Owner. null when nothing
+ * changes or the board has no Also on.
+ */
+export function alsoAfterMention(state, board, item, text, author) {
+  if (!hasAlso(board)) return null;
+  const can = new Set(taggable(state, board, item));
+  const before = alsoOf(item);
+  const add = mentionedUserIds(text, state?.users || []).filter((id) => can.has(id) && id !== author && !before.includes(id));
+  return add.length ? cleanAlso([...before, ...add], ownerOf(item)) : null;
+}
+
+/**
  * A task's values as its board keeps them: `department` only on a board with a Department column, and '' for the
  * board's own; `also` only on a board with Also on. Only keys present are touched, so values without them stay as they
  * are.

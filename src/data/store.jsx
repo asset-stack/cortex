@@ -15,13 +15,14 @@ import { TABLES, assemble, columnsKey, diff, flatten, normalizeRow, stable } fro
 import { createSync } from '@/data/backend/sync';
 import { GateScreen, Spinner } from '@/components/auth/AuthGate';
 import { LEVELS, MODULES, ROLES, STAFF_DEFAULTS, canEdit, canEditBoard, canView, canViewBoard, isAdmin, isSuperadmin } from '@/lib/access';
-import { BOARD_MODULES, FIRST_GROUP, FIRST_GROUP_COLOR, GROUP_COLORS, findBoard, sameAudience, sortedItems, withItemPlaced } from '@/lib/boards';
+import { BOARD_MODULES, FIRST_GROUP, FIRST_GROUP_COLOR, GROUP_COLORS, canMoveTask, findBoard, sortedItems, withItemPlaced } from '@/lib/boards';
+import { cleanOrder } from '@/lib/taskOrder';
 import {
   PLAN_MONTHS, addDays, addMonths, clientCreatedLocal, contactPipelineLocal, ensureTodosLocal, generateDueInvoicesLocal, isPlanDate,
   isYmd, makeTodo, mondayOf, nextInvoiceNumber, termsOf, toHhmm, uid,
 } from '@/lib/automations';
 import { TEAM_TIMEZONE, browserTimezone, daysBetween, invoiceTotals, localYmd, parseAmount, ymdIn } from '@/lib/format';
-import { acceptedValues, boardValues, dueKey, hasClient, hasDeal, itemOfTodo, itemRef, newTaskValues, nextValues, todoForItem, todoItemId } from '@/lib/work';
+import { acceptedValues, alsoAfterMention, boardValues, dueKey, hasClient, hasDeal, itemOfTodo, itemRef, newTaskValues, nextValues, todoForItem, todoItemId } from '@/lib/work';
 import { canAddEntry, canChangeEntry, carryDealEntriesLocal, cleanEntry, dropDealEntriesLocal } from '@/lib/crm';
 import { cleanListText, listOf, placeLine } from '@/lib/myList';
 import {
@@ -557,13 +558,13 @@ function createActions(mutate, mode) {
       b.groups.forEach((g) => { g.items = g.items.filter((i) => i.id !== itemId); });
       return true;
     }),
-    // To another group, on this board or another board you can edit with the same audience (two team boards of a
-    // module, or within one person's page; 0006's same_audience trigger), to the end of the group (the target
-    // board's first group when no group is named).
+    // To another group, on this board or another board you can edit: within one person's page, or between team boards
+    // (of any module once 0026 has run, §56; before it within a module; same_audience), to the end of the group (the
+    // target board's first group when no group is named).
     moveItem: (boardId, itemId, { board: toBoardId = boardId, group: toGroupId } = {}) => onBoard(boardId, (d, b) => {
       const { group, item } = findItem(d, boardId, itemId);
       const to = findBoard(d, toBoardId);
-      if (!item || !sameAudience(b, to) || !canEditBoard(d, to)) return false;
+      if (!item || !canMoveTask(b, to, { crossModule: !absent('task_orders') }) || !canEditBoard(d, to)) return false;
       if (!to.groups.length) to.groups.push(firstGroup(to.module));
       const g = to.groups.find((x) => x.id === toGroupId) || to.groups[0];
       if (g === group) return false;
@@ -618,10 +619,13 @@ function createActions(mutate, mode) {
     }),
 
     // Someone @named in an update sees it in My Work → Mentions (src/lib/work.js); the task's owner stays as it is.
-    addUpdate: (boardId, itemId, text) => onBoard(boardId, (d) => {
+    // An @Name in it puts them on the task's Also on (§57: never Owner), where you can edit the board.
+    addUpdate: (boardId, itemId, text) => onBoard(boardId, (d, b) => {
       const { item } = findItem(d, boardId, itemId);
       if (!item || !textOf(text).trim()) return false;
       item.updates.unshift({ id: uid(), user: d.me, text: textOf(text).trim(), ts: nowIso() });
+      const also = canEditBoard(d, b) ? alsoAfterMention(d, b, item, textOf(text), d.me) : null;
+      if (also) item.values = boardValues(b, { ...item.values, also });
       return true;
     }),
     // Your own updates, or anyone's for admins (as the database allows).
@@ -1575,6 +1579,16 @@ function createActions(mutate, mode) {
       const c = findClient(d, clientId);
       if (!c?.contracts.some((x) => x.id === contractId)) return false;
       c.contracts = c.contracts.filter((x) => x.id !== contractId);
+      return true;
+    }),
+
+    // ── A personal task order (0026, §55): your own, never anyone else's ──
+    setMyOrder: (items) => !absent('task_orders') && mutate((d) => {
+      const list = cleanOrder(items);
+      d.taskOrders ||= [];
+      const mine = d.taskOrders.find((o) => o.user === d.me);
+      if (mine) { mine.items = list; return true; }
+      d.taskOrders.push({ id: uid(), user: d.me, items: list, createdAt: nowIso() });
       return true;
     }),
 

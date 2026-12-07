@@ -236,6 +236,8 @@ const fixture = () => ({
     { id: 'tt-1', name: 'Demo prep', items: [{ name: 'Book the room', priority: 'High', days: 0 }, { name: 'Send the deck', priority: '', days: 2 }], createdBy: U1, createdAt: '2026-10-21T01:00:00.000Z' },
     { id: 'tt-2', name: 'Onboarding', items: [], createdBy: '', createdAt: '2026-10-22T01:00:00.000Z' },
   ],
+  // Personal task orders (0026): one per person.
+  taskOrders: [{ id: 'to-1', user: U1, items: ['it-1', 'it-2'], createdAt: '2026-10-21T01:00:00.000Z' }],
   // The AI inbox (0020): newest mail first.
   inbox: [
     { id: 'ib-1', user: U1, messageId: 'm2', threadId: 't2', fromName: 'Pat', fromEmail: 'pat@example.com', summary: 'Wants a demo', task: 'Book Pat a demo',
@@ -346,7 +348,8 @@ await check('assemble: order and state fields', () => {
   const back = assemble(flatten(s), { me: U1 });
   assert.deepEqual(Object.keys(back).sort(), ['approvals', 'boards', 'channels', 'clients', 'contacts', 'deals', 'emails', 'lastRead',
     'messages', 'org', 'sequences', 'users', 'moduleAccess', 'routines', 'todos', 'timeEntries', 'payments', 'bankStatements',
-    'expenses', 'subscriptions', 'tools', 'mailboxes', 'outreachNotes', 'outreachSheet', 'calendarEvents', 'crmEntries', 'myList', 'looseContacts', 'inbox', 'rules', 'templates', 'listViews', 'proposals'].sort());
+    'expenses', 'subscriptions', 'tools', 'mailboxes', 'outreachNotes', 'outreachSheet', 'calendarEvents', 'crmEntries', 'myList', 'looseContacts', 'inbox', 'rules', 'templates', 'taskOrders', 'listViews', 'proposals'].sort());
+  assert.deepEqual(back.taskOrders, s.taskOrders, 'task orders back');
   assert.deepEqual(back.templates, s.templates, 'templates in order, every field back');
   assert.deepEqual(back.crmEntries, s.crmEntries, 'CRM entries newest first, every field back');
   assert.deepEqual(back.myList, s.myList, 'My list in its order, every field back');
@@ -1470,11 +1473,11 @@ await check('sync: loadAll pages every table and normalises rows', async () => {
 // the schema cache") loses that feature, not the workspace.
 const NOT_FOUND = { code: 'PGRST205', message: "Could not find the table 'public.crm_entries' in the schema cache" };
 await check('sync: a table whose migration hasn’t run (TABLES since) is left out — no rows, no realtime, no writes — and the rest loads', async () => {
-  assert.deepEqual(TABLES.filter((t) => t.since).map((t) => [t.name, t.since]), [['crm_entries', '0012_crm_profile.sql'], ['my_list', '0017_my_list.sql'], ['list_views', '0024_crm_more.sql'], ['proposals', '0024_crm_more.sql'], ['inbox_suggestions', '0020_inbox.sql'], ['automation_rules', '0021_rules.sql'], ['task_templates', '0025_task_templates.sql']]);
+  assert.deepEqual(TABLES.filter((t) => t.since).map((t) => [t.name, t.since]), [['crm_entries', '0012_crm_profile.sql'], ['my_list', '0017_my_list.sql'], ['list_views', '0024_crm_more.sql'], ['proposals', '0024_crm_more.sql'], ['inbox_suggestions', '0020_inbox.sql'], ['automation_rules', '0021_rules.sql'], ['task_templates', '0025_task_templates.sql'], ['task_orders', '0026_task_order_moves.sql']]);
   const { sb, sync } = setup({ deals: [{ id: 'd1', name: 'D', value: 0, position: 0 }] });
   sb.failures.push({ table: 'crm_entries', method: 'select', ...NOT_FOUND, sticky: true });
   assert.deepEqual(await sync.probe(), ['crm_entries']);
-  assert.deepEqual(sb.calls.filter((c) => c.columns === 'id').map((c) => [c.table, c.columns, c.range]), [['crm_entries', 'id', [0, 0]], ['my_list', 'id', [0, 0]], ['list_views', 'id', [0, 0]], ['proposals', 'id', [0, 0]], ['inbox_suggestions', 'id', [0, 0]], ['automation_rules', 'id', [0, 0]], ['task_templates', 'id', [0, 0]]], 'one small select per since table');
+  assert.deepEqual(sb.calls.filter((c) => c.columns === 'id').map((c) => [c.table, c.columns, c.range]), [['crm_entries', 'id', [0, 0]], ['my_list', 'id', [0, 0]], ['list_views', 'id', [0, 0]], ['proposals', 'id', [0, 0]], ['inbox_suggestions', 'id', [0, 0]], ['automation_rules', 'id', [0, 0]], ['task_templates', 'id', [0, 0]], ['task_orders', 'id', [0, 0]]], 'one small select per since table');
   sync.subscribe(() => {});
   const tables = sb.channels.at(-1).handlers.map((h) => h.filter.table);
   assert.ok(!tables.includes('crm_entries') && tables.includes('deals') && tables.length === TABLES.length - 1, 'left out of realtime');
@@ -4955,6 +4958,35 @@ await check('Alt+↑/↓: one place within the group, then across to the next gr
   assert.equal(keyMovePlace(gs, 'a', -1), null);
   assert.equal(keyMovePlace(gs, 'd', 1), null);
   assert.equal(keyMovePlace(gs, 'zz', 1), null);
+});
+
+await check('0026: tasks move between team boards of any module once it has run (never onto or between pages); a personal order; Also on from an @Name', async () => {
+  const { canMoveTask } = await import('../src/lib/boards.js');
+  const order = await import('../src/lib/taskOrder.js');
+  const P = { module: 'projects', owner: '' }; const M = { module: 'marketing', owner: '' }; const mine = { module: 'projects', owner: 'u1' }; const theirs = { module: 'projects', owner: 'u2' };
+  assert.equal(canMoveTask(P, M), true);
+  assert.equal(canMoveTask(P, M, { crossModule: false }), false, 'before 0026');
+  assert.equal(canMoveTask(P, { module: 'projects', owner: '' }, { crossModule: false }), true);
+  assert.equal(canMoveTask(P, mine), false);
+  assert.equal(canMoveTask(mine, theirs), false);
+  assert.equal(canMoveTask(mine, { ...mine }), true);
+  // personal order
+  const items = ['a', 'b', 'c', 'n'].map((id) => ({ id }));
+  assert.deepEqual(order.personalSorted(items, ['c', 'a', 'b']).map((x) => x.id), ['n', 'c', 'a', 'b'], 'new ones first, then the person’s order');
+  assert.deepEqual(order.movedOrder(['x', 'c', 'a', 'b'], ['c', 'a', 'b'], 'a', -1), ['x', 'a', 'c', 'b']);
+  assert.equal(order.movedOrder([], ['a', 'b'], 'a', -1), null);
+  assert.deepEqual(order.withoutIds(['x', 'a', 'b'], ['a', 'b']), ['x']);
+  assert.equal(order.cleanOrder(Array.from({ length: 2100 }, (_, i) => `i${i}`)).length, 2000);
+  assert.deepEqual(order.orderOf({ me: 'u1', taskOrders: [{ user: 'u2', items: ['z'] }, { user: 'u1', items: ['a'] }] }), ['a']);
+  // Also on from an @Name
+  const st = { users: [{ id: 'u1', name: 'Ann', role: 'admin', active: true }, { id: 'u2', name: 'Ben', role: 'admin', active: true },
+    { id: 'u3', name: 'Cal', role: 'staff', active: true }, { id: 'u4', name: 'Dee', role: 'admin', active: false }], moduleAccess: [{ userId: 'u3', module: 'projects', level: 'none' }] };
+  const board = { id: 'b', module: 'projects', owner: '', groups: [] };
+  const item = { id: 't', values: { people: ['u1'], also: [] } };
+  assert.deepEqual(workLib.alsoAfterMention(st, board, item, '@Ben and @Cal and @Dee and @Ann, take a look', 'u2'), null, 'Ben wrote it; Cal can’t see it; Dee is inactive; Ann owns it');
+  assert.deepEqual(workLib.alsoAfterMention(st, board, item, 'cc @Ben', 'u1'), ['u2']);
+  assert.equal(workLib.alsoAfterMention(st, board, { id: 't', values: { people: ['u1'], also: ['u2'] } }, '@Ben', 'u1'), null, 'already on it');
+  assert.equal(workLib.alsoAfterMention(st, { ...board, owner: 'u1' }, item, '@Ben', 'u1'), null, 'personal pages have no Also on');
 });
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed');

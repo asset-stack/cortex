@@ -16,7 +16,7 @@ setup steps are in `DEPLOY.md`.
 - Keep demo mode working. Without `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` the app runs on localStorage
   and seed data, and CI builds it that way (no env vars), so the build must never require them.
 - Supabase schema changes go in a new numbered file in `supabase/migrations/` (`0003_….sql`, …). **Never edit a
-  migration that has been applied** (`0001`–`0013` and `0015`–`0025` are live in production; `0014` was skipped:
+  migration that has been applied** (`0001`–`0013` and `0015`–`0025` are live in production, `0026` waiting to run; `0014` was skipped:
   0016 drops what it adds, so never run it there): fix forward in the next file (`0018_….sql`). A migration must never mention `module_level` unless it redefines it
   (`scripts/test-sync.mjs` reads the staff defaults from the newest file that does). Every table
   keeps row-level security on with policies that require `is_staff()` (directly or through `is_admin()` /
@@ -51,7 +51,8 @@ setup steps are in `DEPLOY.md`.
   over and accepting, the Dashboard and Team lists, Needs attention, task mentions, a client's tasks and Do today live
   in `src/lib/work.js` (only `nextValues()` / `acceptedValues()` set `assignedBy` / `assignedAt` / `acceptedAt` /
   `startedAt`). An
-  `@Name` in an update never changes who is on a task. The Projects module is shown as **Projects** (`MODULE_LABELS`; it was Operations
+  `@Name` in an update never changes the Owner; it puts that person on Also on (§57, `alsoAfterMention()`, where the author can
+  edit the board). The Projects module is shown as **Projects** (`MODULE_LABELS`; it was Operations
   §18–§28, §29); its key is `projects`. **Also on** (`values.also`, §20) puts others on a task without making it theirs: it never
   counts in `workload()`, never waits on them, never lists the owner, and never puts a task in their lists or filters
   (§25: a person's Dashboard, Team page and person filters show what they own, `ownedBy()`); when the Owner changes from one person to another,
@@ -107,6 +108,9 @@ setup steps are in `DEPLOY.md`.
   page (`#/tags/<tag>`) lists only tasks on boards the viewer can see (`allTags()` / `tasksWithTag()` in `src/lib/tags.js`).
 - **Notifications (§53, no migration)**: the bell's list is `notificationsFor()` (`src/lib/notifications.js`), worked out
   from state on boards the person can see, never stored; read time per person on the device (`readPref` / `writePref`).
+- **0026 (`docs/PHASE2.md` §55–§56)**: a personal task order (`task_orders`, private like My list: `user_id = auth.uid()` ⇄
+  `setMyOrder`, `src/lib/taskOrder.js`) used only on your own Dashboard; tasks (not groups) move between team boards of any
+  module (`same_audience()` ⇄ `canMoveTask()`), never onto or between personal pages.
 - **My list (0017, `docs/PHASE2.md` §27)**: `my_list` / `state.myList` is each person's own list at the top of their
   Dashboard, never linked to a task, day or deal. Private, enforced twice with the same rule: RLS lets only its owner
   read or write a line (`user_id = auth.uid()`, admins and the SuperAdmin too) ⇄ the store's `addListItem` /

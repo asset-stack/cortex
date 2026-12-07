@@ -1782,7 +1782,7 @@ name), `autoMap` gives it back to the name.
 - **Rules** (`src/lib/tags.js`): `values.tags` (task values are JSON, so no migration), cleaned by `boardValues()`
   (`cleanTags()`: no '#', no repeats whatever the case) and kept only on boards with a Tags column (team boards: not
   personal pages or Work in Progress). The Tags page lists only tasks on boards you can see (`canViewBoard`), so a tag
-  never shows a board's tasks to someone who can't open it. An `@Name` still never changes anything (§17).
+  never shows a board's tasks to someone who can't open it.
 
 ## 53. Notifications (no migration)
 
@@ -1802,3 +1802,29 @@ name), `autoMap` gives it back to the name.
   top of a group it goes to the end of the group above, off the bottom to the top of the group below (a collapsed
   group opens). Focus stays on the task. Only for editors, and only while the table shows the board's own order (not
   sorted). The move is the same `placeItem` as dragging (`keyMovePlace()` in `src/lib/boards.js`).
+
+## 55. 0026: a personal task order
+
+- **What**: on your own Dashboard, **Alt+↑ / Alt+↓** on a task's name moves it in *your* order, inside its board's card
+  and group; the board itself keeps its order for everyone. A card you've reordered has **Board order**, which puts it
+  back. Tasks your order doesn't name yet (new ones) come first, in the board's order. Follows you across devices.
+- **Rules**: `task_orders` (0026), one row per person: `items` (task ids, at most 2000). Private like My list: RLS
+  `user_id = auth.uid()` (admins too only their own) ⇄ the store's `setMyOrder`, which writes only `state.me`'s
+  (`src/lib/taskOrder.js`: `personalSorted()`, `movedOrder()`). Before 0026 the Dashboard keeps the boards' order.
+
+## 56. 0026: tasks move between modules
+
+- **What**: a task's **Board** menu (in its drawer) lists the team boards of every module you can edit, grouped by
+  module, so a task can go from Projects to Marketing and so on. It keeps its values (a column the new board doesn't
+  have just isn't shown there). Still never between a team board and someone's page, nor from one page to another, and
+  groups still move only within a module.
+- **Rules**: `same_audience()` (0026) ⇄ `canMoveTask()` (`src/lib/boards.js`); `board_update`'s checks are unchanged
+  (edit where it is, write where it lands), and a moved task's `board_key` becomes its new board's module. Before 0026
+  the menu offers only the task's own module (`crossModule`, from `useStore().missing`).
+
+## 57. Also on from an @Name (no migration)
+
+- An update that **@names** someone puts them on the task's **Also on** (§20): only people who can be put on it
+  (active, can see the board, not the owner), never the author, never as Owner, and only when the author can edit the
+  board (else the update is still posted). Replaces §17's "an @Name never changes who is on a task" for Also on; the
+  Owner still never changes. (`alsoAfterMention()` in `src/lib/work.js`, run by the store's `addUpdate`.)
