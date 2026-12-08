@@ -252,6 +252,11 @@ const fixture = () => ({
     { id: 'os-2', value: 'other.example', reason: 'Declined', until: '2027-10-20', createdBy: '', createdAt: '2026-10-21T00:00:00.000Z' },
   ],
   outreachAliases: [{ id: 'oa-1', alias: 'mail.example.com', canonical: 'example.com', createdBy: U1, createdAt: '2026-10-20T00:00:00.000Z' }],
+  // The daily run (0030): settings, and the run's own numbers (read, never written).
+  outreachEngine: {
+    active: true, dailyTarget: 200, weekdaysOnly: true, locations: ['Australia'], keywords: ['water utility'], titles: ['asset manager'], sizes: ['201,1000'], perOrg: 2,
+    day: '2026-12-08', dayCount: 37, dayCredits: 110, lastRun: '2026-12-08T01:00:00.000Z', lastError: '',
+  },
   // Automation rules (0021): in their order.
   rules: [
     { id: 'ru-1', name: 'Prep demos', trigger: 'deal_stage', match: 'Demos', sourceBoard: '', boardId: 'b-1', task: 'Prepare demo for {deal}', owner: 'record',
@@ -377,7 +382,7 @@ await check('assemble: order and state fields', () => {
   assert.deepEqual(Object.keys(back).sort(), ['approvals', 'boards', 'channels', 'clients', 'contacts', 'deals', 'emails', 'lastRead',
     'messages', 'org', 'sequences', 'users', 'moduleAccess', 'routines', 'todos', 'timeEntries', 'payments', 'bankStatements',
     'expenses', 'subscriptions', 'tools', 'mailboxes', 'outreachNotes', 'outreachSheet', 'calendarEvents', 'crmEntries', 'myList', 'looseContacts', 'inbox', 'rules', 'templates', 'taskOrders', 'listViews', 'proposals', 'proposalTemplates',
-    'outreachVoice', 'outreachDrafts', 'outreachSuppress', 'outreachAliases'].sort());
+    'outreachVoice', 'outreachDrafts', 'outreachSuppress', 'outreachAliases', 'outreachEngine'].sort());
   assert.deepEqual(back.proposalTemplates, s.proposalTemplates, 'proposal templates back');
   assert.deepEqual(back.proposals, s.proposals, 'proposals with their documents back');
   assert.deepEqual(back.taskOrders, s.taskOrders, 'task orders back');
@@ -1506,7 +1511,7 @@ const NOT_FOUND = { code: 'PGRST205', message: "Could not find the table 'public
 await check('sync: a table whose migration hasn’t run (TABLES since) is left out — no rows, no realtime, no writes — and the rest loads', async () => {
   assert.deepEqual(TABLES.filter((t) => t.since).map((t) => [t.name, t.since]), [['crm_entries', '0012_crm_profile.sql'], ['my_list', '0017_my_list.sql'], ['list_views', '0024_crm_more.sql'], ['proposals', '0024_crm_more.sql'], ['proposal_templates', '0027_proposal_docs.sql'], ['inbox_suggestions', '0020_inbox.sql'], ['automation_rules', '0021_rules.sql'], ['task_templates', '0025_task_templates.sql'], ['task_orders', '0026_task_order_moves.sql'],
     ['outreach_voice', '0029_outreach_drafts.sql'], ['outreach_drafts', '0029_outreach_drafts.sql'], ['outreach_suppress', '0029_outreach_drafts.sql'],
-    ['outreach_aliases', '0029_outreach_drafts.sql']].sort((a, b) => TABLES.findIndex((t) => t.name === a[0]) - TABLES.findIndex((t) => t.name === b[0])));
+    ['outreach_aliases', '0029_outreach_drafts.sql'], ['outreach_engine', '0030_outreach_engine.sql']].sort((a, b) => TABLES.findIndex((t) => t.name === a[0]) - TABLES.findIndex((t) => t.name === b[0])));
   const { sb, sync } = setup({ deals: [{ id: 'd1', name: 'D', value: 0, position: 0 }] });
   sb.failures.push({ table: 'crm_entries', method: 'select', ...NOT_FOUND, sticky: true });
   assert.deepEqual(await sync.probe(), ['crm_entries']);
@@ -1548,6 +1553,7 @@ await check('sync: columns a migration adds to existing tables (0018) are left o
 await check('sync: columns only the database sets (serverColumns, 0023) are read into state and never sent', async () => {
   assert.deepEqual(TABLES.filter((t) => t.serverColumns).map((t) => [t.name, t.serverColumns]).sort(), [
     ['deals', ['created_at', 'stage_at', 'closed_at', 'lost_from']], ['outreach_drafts', ['gmail_draft_id', 'saved_at']],
+    ['outreach_engine', ['day', 'day_count', 'day_credits', 'last_run', 'last_error']],
     ['proposals', ['opened_at', 'last_opened_at', 'open_count']],
   ].sort());
   const { sb, sync } = setup({ deals: [{ id: 'd1', name: 'D', value: 0, position: 0, stage: 'Demos', stage_at: '2026-11-01T00:00:00Z', created_at: '2026-10-01T00:00:00Z', closed_at: null, lost_from: '' }] });

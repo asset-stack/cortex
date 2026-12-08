@@ -6,7 +6,7 @@ import { useStore } from '@/data/store';
 import { useAccess } from '@/lib/access';
 import { ConfirmModal, Drawer, Modal, Segmented } from '@/components/ui';
 import {
-  BLOCK_LABELS, DRAFT_STATUS_LABELS, GMAIL_DRAFT_CAP, SEND_GAP_MINUTES, blockText, domainOf, isHome, lintDraft, recipientNames,
+  BLOCK_LABELS, DRAFT_STATUS_LABELS, SEND_GAP_MINUTES, blockText, domainOf, isHome, lintDraft, recipientNames,
 } from '@/lib/outreachDraft';
 import { ago, shortDate } from '@/lib/format';
 import { hashParam } from '@/lib/router';
@@ -78,7 +78,8 @@ export default function FirstEmails() {
 
 // Where drafts go, and whether that works yet.
 function DraftBoxLine({ box, waiting }) {
-  const { outreach } = useStore();
+  const { state, outreach } = useStore();
+  const engine = state.outreachEngine;
   let text;
   let warn = false;
   if (!box.mailbox) { text = 'Choose the drafts mailbox in Settings → Outreach.'; warn = true; }
@@ -90,9 +91,9 @@ function DraftBoxLine({ box, waiting }) {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px]">
       {text && <span className={warn ? 'text-amber-200' : 'dim'}>{text}</span>}
-      <span className={waiting >= GMAIL_DRAFT_CAP ? 'font-semibold text-amber-200' : 'dimmer'}>
-        {waiting} waiting in Gmail{waiting >= GMAIL_DRAFT_CAP ? `: send some before writing more (cap ${GMAIL_DRAFT_CAP})` : ''}
-      </span>
+      <span className="dimmer">{waiting} waiting in Gmail</span>
+      {engine?.active && <span className="dimmer">Daily drafts: {engine.dayCount} of {engine.dailyTarget} today</span>}
+      {engine?.active && engine.lastError && <span className="text-amber-200">{engine.lastError}</span>}
     </div>
   );
 }

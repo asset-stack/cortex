@@ -53,6 +53,13 @@
 //                                                          outreach_draft_for_gmail: never blocked, never already in
 //                                                          Gmail, the playbook's checks) saved as a DRAFT in its mailbox's
 //                                                          Gmail (gmail.compose); never sent (rpc outreach_draft_saved)
+//   POST outreach-engine {token}                         → {ok, saved, held, skipped, credits}: the database's 5-minute
+//                                                          schedule (0030, rpc cron_check; no JWT). Apollo's people search
+//                                                          (free) finds organisations in the set markets, two people each
+//                                                          are revealed (credits; verified emails only), blocked ones are
+//                                                          skipped, Kimi writes as outreach-write, and each that passes the
+//                                                          checks is saved as a DRAFT in the drafts mailbox's Gmail, up to
+//                                                          the day's target (§67). Never sends
 //   POST cron {token}                                    → {ok, inbox, digests}: the database's 10-minute schedule (0022,
 //                                                          rpc cron_check; no JWT): everyone's connected inbox read as
 //                                                          inbox-triage does, and the day's digests due (rpc digest_due)
@@ -118,7 +125,7 @@ const MAX_CELL = 50000; // Google Sheets' limit per cell
 
 const ROUTES = {
   connect: 'POST', callback: 'GET', send: 'POST', contract: 'POST', 'outreach-sync': 'POST', 'calendar-sync': 'POST', 'outreach-gmail-sync': 'POST',
-  'inbox-triage': 'POST', 'inbox-draft': 'POST', cron: 'POST', open: 'GET', 'outreach-write': 'POST', 'outreach-draft': 'POST',
+  'inbox-triage': 'POST', 'inbox-draft': 'POST', cron: 'POST', open: 'GET', 'outreach-write': 'POST', 'outreach-draft': 'POST', 'outreach-engine': 'POST',
 };
 const EXPIRED = 'This sign-in link has expired. Go back to Cortex and try again.';
 const NOT_CONNECTED = 'Connect your Google account in Settings first.';
@@ -176,6 +183,7 @@ export function config(env = {}) {
     // The AI inbox's model: Kimi (Moonshot AI's OpenAI-compatible API) when KIMI_API_KEY (or MOONSHOT_API_KEY) is set,
     // else Anthropic's when ANTHROPIC_API_KEY is. KIMI_BASE_URL: the China endpoint, https://api.moonshot.cn/v1, if wanted.
     kimiKey: str(env.KIMI_API_KEY) || str(env.MOONSHOT_API_KEY),
+    apolloKey: str(env.APOLLO_API_KEY), // the daily first-email run's people search and email reveals (0030, a master key)
     kimiModel: str(env.KIMI_MODEL) || KIMI_MODEL,
     kimiBase: (/^https:\/\/[^\s/]+(\/[^\s]*)?$/.test(str(env.KIMI_BASE_URL)) ? str(env.KIMI_BASE_URL) : KIMI_BASE).replace(/\/+$/, ''),
     anthropicKey: str(env.ANTHROPIC_API_KEY),
@@ -2654,10 +2662,20 @@ async function outreachWrite(body, cfg, fetch, { now = Date.now } = {}) {
   if (!cfg.kimiKey) throw new HttpError(503, NO_KIMI);
   const company = body?.company && typeof body.company === 'object' ? body.company : {};
   if (!str(company.name).trim()) throw new HttpError(400, 'Which organisation?');
-  const roles = (Array.isArray(body?.roles) ? body.roles : []).map((r) => str(r).slice(0, 80)).filter(Boolean).slice(0, 2);
-  const capabilities = (Array.isArray(body?.capabilities) ? body.capabilities : []).map((c) => str(c).slice(0, 400)).filter(Boolean).slice(0, 12);
-  const banned = (Array.isArray(body?.banned) ? body.banned : []).map((c) => str(c).toLowerCase().slice(0, 60)).filter(Boolean).slice(0, 40);
-  const months = Math.min(36, Math.max(1, Number(body?.months) || 18));
+  const parts = await writeParts(cfg, fetch, {
+    company,
+    roles: (Array.isArray(body?.roles) ? body.roles : []).map((r) => str(r).slice(0, 80)).filter(Boolean).slice(0, 2),
+    capabilities: (Array.isArray(body?.capabilities) ? body.capabilities : []).map((c) => str(c).slice(0, 400)).filter(Boolean).slice(0, 12),
+    banned: (Array.isArray(body?.banned) ? body.banned : []).map((c) => str(c).toLowerCase().slice(0, 60)).filter(Boolean).slice(0, 40),
+    months: Number(body?.months),
+  }, { now });
+  return { ok: true, ...parts };
+}
+
+// The research and writing both routes share → { subject, opener, question, capability, hook, problems }; 404 when no fact
+// checks out, 502 when Kimi writes nothing.
+async function writeParts(cfg, fetch, { company, roles = [], capabilities = [], banned = [], months }, { now = Date.now } = {}) {
+  months = Math.min(36, Math.max(1, Number(months) || 18));
   const day = new Date(now());
   const today = day.toISOString().slice(0, 10);
   const startDay = new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth() - months, 1)).toISOString().slice(0, 7);
@@ -2708,7 +2726,7 @@ async function outreachWrite(body, cfg, fetch, { now = Date.now } = {}) {
     if (!why.length) break;
   }
   if (!parts?.opener) throw new HttpError(502, 'Kimi didn’t write the email. Try again.');
-  return { ok: true, subject: parts.subject, opener: parts.opener, question: parts.question, capability: parts.capability, hook, problems: parts.why };
+  return { subject: parts.subject, opener: parts.opener, question: parts.question, capability: parts.capability, hook, problems: parts.why };
 }
 
 /** A first email's text as HTML: escaped, its line breaks kept (Gmail shows the draft as typed). */
@@ -2755,6 +2773,234 @@ async function outreachDraft(body, cfg, fetch) {
   }
   const ok = await db('rpc/outreach_draft_saved', { method: 'POST', body: { p_draft: id, p_gmail: str(made.id), p_mailbox: d.mailbox } }, 'Saved in Gmail, but Cortex couldn’t mark it.');
   return { ok: true, id: str(made.id), marked: ok === true, email };
+}
+
+// ── The daily first-email run (docs/PHASE2.md §67, 0030) ─────────────────────────────────────────────────────────────
+
+export const ENGINE_LIMITS = { deadline: 90000, perTick: 4, spare: 4, perPage: 100 };
+const APOLLO = 'https://api.apollo.io/api/v1';
+const FREE_MAIL = /^(gmail|googlemail|outlook|hotmail|live|yahoo|icloud|me|proton|protonmail|bigpond|optusnet)\./;
+
+/** A website or address → its domain (lower case, no scheme, path or www.). As domainOf() in src/lib/outreachDraft.js. */
+export function siteDomain(v) {
+  const s = str(v).trim().toLowerCase();
+  const host = s.includes('@') ? s.split('@').pop() : s.replace(/^[a-z]+:\/\//, '').split(/[/?#]/)[0];
+  return host.replace(/^www\./, '').replace(/\.$/, '');
+}
+
+/** The voice row (0029, snake case) → the fields the email is built from. */
+export const voiceFrom = (v) => ({
+  senderName: str(v?.sender_name), homeTld: str(v?.home_tld), clientLine: str(v?.client_line), clientLineOther: str(v?.client_line_other),
+  showLine: str(v?.show_line), optOut: str(v?.opt_out), asks: Array.isArray(v?.asks) ? v.asks : [], closes: Array.isArray(v?.closes) ? v.closes : [],
+  signoff: str(v?.signoff), capabilities: Array.isArray(v?.capabilities) ? v.capabilities : [], banned: Array.isArray(v?.banned) ? v.banned : [],
+  hookMonths: Number(v?.hook_months) || 18,
+});
+
+/**
+ * A first email's body from Kimi's parts and the voice's fixed lines, in the agreed order: the same text as the app's
+ * assembleBody() (src/lib/outreachDraft.js; scripts/test-google.mjs checks they agree).
+ */
+export function assembleEmail({ recipients, company, parts, voice, home = false, n = 0 }) {
+  const v = voice || {};
+  const pick = (list) => {
+    const xs = (list || []).map(str).map((x) => x.trim()).filter(Boolean);
+    return xs.length ? xs[((n % xs.length) + xs.length) % xs.length] : '';
+  };
+  const names = (recipients || []).map((r) => str(r.name).trim().split(/\s+/)[0]).filter(Boolean);
+  const show = str(v.showLine).replace(/\[company\]/gi, str(company).trim());
+  return [
+    `Hey ${names.length ? names.join(' and ') : 'there'},`,
+    [str(parts?.opener).trim(), str(parts?.question).trim()].filter(Boolean).join(' '),
+    [str(home ? v.clientLine : v.clientLineOther || v.clientLine).trim(), show.trim()].filter(Boolean).join(' '),
+    str(parts?.capability).trim(),
+    home ? '' : str(v.optOut).trim(),
+    pick(v.asks),
+    home ? pick(v.closes) : '',
+    str(v.signoff).trim(),
+  ].filter(Boolean).join('\n\n');
+}
+
+/** The checks a run's draft must pass before Gmail (the hard ones of lintDraft()): → [problems]. */
+export function engineProblems({ subject, body, recipients, home }, voice) {
+  const out = [...draftRefusals({ subject, body })];
+  const all = `${str(subject)}\n${str(body)}`;
+  const lower = all.toLowerCase();
+  if (/https?:\/\/|www\./i.test(str(body))) out.push('link');
+  if (/!/.test(all)) out.push('exclamation');
+  if (/[()]/.test(str(subject))) out.push('subject brackets');
+  const words = str(subject).trim().split(/\s+/).filter(Boolean).length;
+  if (words < 2 || words > 6) out.push('subject length');
+  [...BANNED_PHRASES, ...(voice?.banned || []).map((b) => str(b).toLowerCase().trim()).filter(Boolean)].forEach((b) => { if (lower.includes(b)) out.push(`uses ${b}`); });
+  const client = str(home ? voice?.clientLine : voice?.clientLineOther || voice?.clientLine).trim();
+  if (!client || !str(body).includes(client)) out.push('client line');
+  if (!home && str(voice?.optOut).trim() && !str(body).includes(str(voice.optOut).trim())) out.push('opt-out line');
+  const n = (recipients || []).length;
+  if (!n || n > 2) out.push('recipients');
+  return out;
+}
+
+async function apollo(cfg, fetch, path, body) {
+  const res = await fetch(`${APOLLO}/${path}`, {
+    method: 'POST', headers: { 'x-api-key': cfg.apolloKey, 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' }, body: JSON.stringify(body),
+  });
+  const data = await readJson(res);
+  if (res.ok) return data || {};
+  console.error(`google/outreach-engine: Apollo ${path}`, res.status); // never the people
+  if (res.status === 401 || res.status === 403) throw new HttpError(502, 'Apollo refused the key: APOLLO_API_KEY must be a master API key.');
+  if (res.status === 429) throw new HttpError(429, 'Apollo’s rate limit: the next run carries on.');
+  throw new HttpError(502, `Apollo returned ${res.status}.`);
+}
+
+/** The searches the run rotates through: every location with every industry keyword. → [{ key, location, keyword }] */
+export function engineSearches(job) {
+  const locs = (Array.isArray(job?.locations) ? job.locations : []).map(str).filter(Boolean);
+  const kws = (Array.isArray(job?.keywords) ? job.keywords : []).map(str).filter(Boolean);
+  const out = [];
+  (locs.length ? locs : ['']).forEach((location) => (kws.length ? kws : ['']).forEach((keyword) => out.push({ key: `${location}|${keyword}`, location, keyword })));
+  return out;
+}
+
+/** Apollo's people (search results) → organisations not already known, each with its best people (title order). */
+export function groupPeople(people, { known = [], titles = [], perOrg = 2 } = {}) {
+  const seen = new Set(known.map((k) => str(k).toLowerCase().trim()));
+  const rank = (t) => {
+    const i = titles.findIndex((x) => str(t).toLowerCase().includes(str(x).toLowerCase()));
+    return i < 0 ? titles.length : i;
+  };
+  const orgs = new Map();
+  (people || []).forEach((p) => {
+    const name = str(p?.organization?.name || p?.organization_name).trim();
+    const key = name.toLowerCase();
+    if (!name || seen.has(key) || !str(p?.id)) return;
+    if (!orgs.has(key)) orgs.set(key, { name, people: [] });
+    orgs.get(key).people.push({ id: str(p.id), title: str(p.title) });
+  });
+  return [...orgs.values()].map((o) => ({ ...o, people: o.people.sort((a, b) => rank(a.title) - rank(b.title)).slice(0, perOrg) }));
+}
+
+/**
+ * One run of the daily first emails (the schedule's token only). Claims the run (rpc outreach_engine_job: null when off,
+ * a weekend, done for the day or already running), then until the deadline or this run's share is saved: the next search's
+ * next page of Apollo people (free), organisations Cortex doesn't know yet, their people revealed (credits; verified
+ * emails kept), blocked ones skipped (rpc outreach_engine_check), Kimi's research and parts, the email built and checked,
+ * kept (rpc outreach_engine_add) and saved as a Gmail DRAFT (rpc outreach_draft_saved). One that fails the checks stays in
+ * Cortex as a draft to fix. Always finishes (rpc outreach_engine_finish) with its counts and error.
+ */
+async function engineRun(body, cfg, fetch, { now = Date.now, limits = {} } = {}) {
+  const lim = { ...ENGINE_LIMITS, ...limits };
+  const end = now() + lim.deadline;
+  const db = (path, init, fail) => rest(cfg, fetch, 'outreach-engine', path, init, fail);
+  const token = str(body?.token);
+  if (!/^[0-9a-f-]{36}$/i.test(token) || (await db('rpc/cron_check', { method: 'POST', body: { p_token: token } }, 'Could not check the schedule.')) !== true) {
+    throw new HttpError(403, 'Not the schedule.');
+  }
+  const job = await db('rpc/outreach_engine_job', { method: 'POST', body: {} }, 'Could not read the daily run.');
+  if (!job || typeof job !== 'object') return { ok: true, skipped: true };
+  const result = { ok: true, saved: 0, held: 0, skipped: 0, credits: 0 };
+  const cursor = job.cursor && typeof job.cursor === 'object' && !Array.isArray(job.cursor) ? { i: Number(job.cursor.i) || 0, pages: { ...(job.cursor.pages || {}) } } : { i: 0, pages: {} };
+  let error = '';
+  try {
+    if (!cfg.apolloKey) throw new HttpError(503, 'Add APOLLO_API_KEY (a master key) to the google function’s secrets.');
+    if (!cfg.kimiKey) throw new HttpError(503, NO_KIMI);
+    if (!job.mailbox || !str(job.refresh_token)) throw new HttpError(409, 'Connect Gmail for the drafts mailbox in Settings → Outreach.');
+    if (job.active !== true) throw new HttpError(409, 'The drafts mailbox is turned off in Settings → Outreach.');
+    if (job.compose !== true) throw new HttpError(409, 'Reconnect Gmail for the drafts mailbox to allow drafts.');
+    const voice = voiceFrom(job.voice);
+    if (!voice.clientLine && !voice.clientLineOther) throw new HttpError(409, 'Set the email wording in Settings → Outreach.');
+    const client = clientFor(cfg, str(job.client) || 'default');
+    const email = str(job.email).toLowerCase();
+    if (!client || !EMAIL.test(email)) throw new HttpError(409, 'Reconnect Gmail for the drafts mailbox in Settings → Outreach.');
+    const access = await refreshAccess(fetch, client, str(job.refresh_token), 'Reconnect Gmail for the drafts mailbox in Settings → Outreach.');
+    const share = Math.min(Number(job.left) || 0, lim.perTick);
+    const titles = (Array.isArray(job.titles) ? job.titles : []).map(str).filter(Boolean);
+    const searches = engineSearches(job);
+    const known = (Array.isArray(job.known) ? job.known : []).map(str);
+    const capsFor = (sector) => {
+      const s = str(sector).toLowerCase();
+      const all = voice.capabilities.filter((c) => str(c?.text).trim());
+      const tagged = all.filter((c) => (c.industries || []).some((i) => s && s.includes(str(i).toLowerCase())));
+      return [...tagged, ...all.filter((c) => !(c.industries || []).length)].map((c) => str(c.text).trim()).slice(0, 12);
+    };
+    let tries = 0;
+    while (result.saved < share && now() < end && tries < searches.length) {
+      // 1. The next page of the next search (free).
+      const s = searches[cursor.i % searches.length];
+      cursor.i = (cursor.i + 1) % searches.length;
+      const page = Number(cursor.pages[s.key]) || 1;
+      if (page < 0) { tries++; continue; } // this search ran out
+      const found = await apollo(cfg, fetch, 'mixed_people/api_search', {
+        person_titles: titles, include_similar_titles: true, contact_email_status: ['verified'], page, per_page: lim.perPage,
+        ...(s.location ? { organization_locations: [s.location] } : {}), ...(s.keyword ? { q_keywords: s.keyword } : {}),
+        ...(Array.isArray(job.sizes) && job.sizes.length ? { organization_num_employees_ranges: job.sizes } : {}),
+      });
+      const people = Array.isArray(found?.people) ? found.people : [];
+      cursor.pages[s.key] = people.length < lim.perPage ? -1 : page + 1;
+      if (!people.length) { tries++; continue; }
+      tries = 0;
+      const orgs = groupPeople(people, { known, titles, perOrg: Number(job.per_org) || 2 }).slice(0, share - result.saved + lim.spare);
+      // 2. Reveal their people (credits), ten at a time; verified emails only.
+      const ids = orgs.flatMap((o) => o.people.map((p) => p.id));
+      const matched = new Map();
+      for (let i = 0; i < ids.length; i += 10) {
+        const got = await apollo(cfg, fetch, 'people/bulk_match', { details: ids.slice(i, i + 10).map((id) => ({ id })), reveal_personal_emails: false, reveal_phone_number: false });
+        (Array.isArray(got?.matches) ? got.matches : []).forEach((m) => {
+          if (!m || !str(m.id)) return;
+          if (str(m.email)) result.credits++;
+          matched.set(str(m.id), m);
+        });
+      }
+      // 3. Each organisation: check, research, write, keep, Gmail.
+      for (const o of orgs) {
+        if (result.saved >= share || now() > end) break;
+        known.push(o.name.toLowerCase());
+        const people2 = o.people.map((p) => matched.get(p.id)).filter((m) => m && m.email_status === 'verified' && EMAIL.test(str(m.email)) && ASCII.test(str(m.email)));
+        const org = people2[0]?.organization || {};
+        const domain = siteDomain(org.primary_domain || org.website_url || str(people2[0]?.email).split('@')[1]);
+        if (!people2.length || !domain || FREE_MAIL.test(domain)) { result.skipped++; continue; }
+        const recipients = people2.map((m) => ({ name: [str(m.first_name), str(m.last_name)].filter(Boolean).join(' ').slice(0, 100), email: str(m.email).toLowerCase(), role: str(m.title).slice(0, 100) }));
+        const blocks = await db('rpc/outreach_engine_check', { method: 'POST', body: { p_domain: domain, p_emails: recipients.map((r) => r.email) } }, 'Could not check the organisation.');
+        if (Array.isArray(blocks) && blocks.length) { result.skipped++; continue; }
+        let parts;
+        try {
+          parts = await writeParts(cfg, fetch, {
+            company: { name: str(org.name) || o.name, domain, sector: str(org.industry), city: str(org.city) },
+            roles: recipients.map((r) => r.role), capabilities: capsFor(org.industry), banned: voice.banned, months: voice.hookMonths,
+          }, { now });
+        } catch (e) {
+          if (e instanceof HttpError && e.status === 404) { result.skipped++; continue; } // nothing that checks out: never a guess
+          throw e;
+        }
+        const home = Boolean(voice.homeTld) && domain.endsWith(`.${voice.homeTld.replace(/^\.+/, '').toLowerCase()}`);
+        const company = str(org.name) || o.name;
+        const text = assembleEmail({ recipients, company, parts, voice, home, n: result.saved + (Number(job.left) || 0) });
+        const problems = engineProblems({ subject: parts.subject, body: text, recipients, home }, voice);
+        const id = await db('rpc/outreach_engine_add', {
+          method: 'POST',
+          body: { p_draft: { company_name: company, domain, recipients, mailbox_id: job.mailbox, subject: parts.subject, body: text, hook: parts.hook, capability: parts.capability, market: home ? 'home' : 'other' } },
+        }, 'Could not keep the draft.');
+        if (!id) { result.skipped++; continue; }
+        if (problems.length) { result.held++; continue; } // stays in Cortex to fix (First emails → To save)
+        const mime = buildMime({ fromName: voice.senderName, fromEmail: email, to: recipients.map((r) => r.email), subject: parts.subject, text, html: draftHtml(text) });
+        const res = await fetch(`${GMAIL_API}/drafts`, {
+          method: 'POST', headers: { Authorization: `Bearer ${access}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ message: { raw: base64url(mime) } }),
+        });
+        const made = await readJson(res);
+        if (!res.ok || !str(made?.id)) {
+          console.error('google/outreach-engine: Gmail', res.status);
+          result.held++;
+          if (res.status === 401 || res.status === 403) throw new HttpError(409, 'Reconnect Gmail for the drafts mailbox to allow drafts.');
+          continue;
+        }
+        await db('rpc/outreach_draft_saved', { method: 'POST', body: { p_draft: id, p_gmail: str(made.id), p_mailbox: job.mailbox } }, 'Could not mark the draft.');
+        result.saved++;
+      }
+    }
+  } catch (e) {
+    error = e instanceof HttpError ? e.message : 'Something went wrong in the run.';
+    if (!(e instanceof HttpError)) console.error('google/outreach-engine:', e?.name || 'Error');
+  }
+  await db('rpc/outreach_engine_finish', { method: 'POST', body: { p_count: result.saved, p_credits: result.credits, p_cursor: cursor, p_error: error } }, 'Could not finish the run.');
+  return { ...result, error };
 }
 
 // ── The schedule (docs/PHASE2.md §36, 0022) ───────────────────────────────────────────────────────────────────────
@@ -2881,6 +3127,7 @@ export async function handle(req, { env = {}, fetch = globalThis.fetch, limits =
       return json(200, await gmailSync(await readBody(req), cfg, fetch, { limits, now, sleep }), origin);
     }
     if (route === 'cron') return json(200, await cronRun(await readBody(req), cfg, fetch, { now }), origin);
+    if (route === 'outreach-engine') return json(200, await engineRun(await readBody(req), cfg, fetch, { now, limits }), origin);
     if (route === 'inbox-triage') {
       const me = await staffCaller(req, cfg, fetch);
       return json(200, await inboxTriage(await readBody(req), me, cfg, fetch, { now }), origin);

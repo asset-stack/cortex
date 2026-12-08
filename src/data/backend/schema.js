@@ -158,6 +158,11 @@ const COLUMNS = {
     hook: 'json', capability: t, market: t, status: t, gmail_draft_id: t, saved_at: 'ts', sent_at: 'ts', created_by: 'fk', created_at: 'ts',
   },
   outreach_suppress: { id: 'id', value: t, reason: t, until: 'date', created_by: 'fk', created_at: 'ts' },
+  // The daily run (0030, §67): the SuperAdmin's settings; the run's own numbers are the google function's.
+  outreach_engine: {
+    id: 'int', active: 'bool', daily_target: 'int', weekdays_only: 'bool', locations: 'texts', keywords: 'texts', titles: 'texts', sizes: 'texts',
+    per_org: 'int', day: 'date', day_count: 'int', day_credits: 'int', last_run: 'ts', last_error: t,
+  },
   outreach_aliases: { id: 'id', alias: t, canonical: t, created_by: 'fk', created_at: 'ts' },
   // Proposal templates (0027, §62): Pipeline view reads, edit writes.
   proposal_templates: {
@@ -291,6 +296,10 @@ export const TABLES = [
     serverColumns: ['gmail_draft_id', 'saved_at'], serverSince: '0029_outreach_drafts.sql',
   },
   { name: 'outreach_suppress', key: byId, since: '0029_outreach_drafts.sql' },
+  {
+    name: 'outreach_engine', key: byId, update: true, since: '0030_outreach_engine.sql',
+    serverColumns: ['day', 'day_count', 'day_credits', 'last_run', 'last_error'], serverSince: '0030_outreach_engine.sql',
+  },
   { name: 'outreach_aliases', key: byId, since: '0029_outreach_drafts.sql' },
   // After mailboxes; a mailbox's notes go with it (on delete cascade), all-mailbox notes have none.
   { name: 'outreach_notes', key: byId, setNull: { author_id: 'profiles' } },
@@ -522,6 +531,14 @@ export function flatten(state) {
       hook_months: voice.hookMonths || 18,
     });
   }
+  const engine = state.outreachEngine;
+  if (engine && typeof engine === 'object') {
+    put('outreach_engine', {
+      id: 1, active: Boolean(engine.active), daily_target: Number(engine.dailyTarget) || 0, weekdays_only: engine.weekdaysOnly !== false,
+      locations: engine.locations || [], keywords: engine.keywords || [], titles: engine.titles || [], sizes: engine.sizes || [], per_org: engine.perOrg || 2,
+      day: engine.day || null, day_count: engine.dayCount || 0, day_credits: engine.dayCredits || 0, last_run: engine.lastRun || null, last_error: engine.lastError || '',
+    });
+  }
   (state.outreachDrafts || []).forEach((x) => put('outreach_drafts', {
     id: x.id, company_id: x.companyId || null, company_name: x.companyName || '', domain: x.domain || '', contact_ids: x.contactIds || [],
     recipients: x.recipients || [], mailbox_id: x.mailboxId || null, subject: x.subject || '', body: x.body || '',
@@ -578,6 +595,13 @@ const kids = (m, parentId, sort) => (m.get(parentId) || []).sort(sort);
 
 // Rows (Maps from flatten/loadAll, or arrays) → every state field except version / mode / me.
 // Children whose parent row is missing are left out until it arrives.
+// The daily run's row → state.outreachEngine (0030).
+const engineOf = (x) => ({
+  active: x.active === true, dailyTarget: Number(x.daily_target) || 0, weekdaysOnly: x.weekdays_only !== false, locations: [...(x.locations || [])],
+  keywords: [...(x.keywords || [])], titles: [...(x.titles || [])], sizes: [...(x.sizes || [])], perOrg: Number(x.per_org) || 2, day: x.day ?? '',
+  dayCount: Number(x.day_count) || 0, dayCredits: Number(x.day_credits) || 0, lastRun: x.last_run ?? '', lastError: x.last_error ?? '',
+});
+
 // The outreach voice row → state.outreachVoice (0029).
 const voiceOf = (x) => ({
   senderName: x.sender_name ?? '', mailboxId: x.mailbox_id ?? '', homeTld: x.home_tld ?? '', clientLine: x.client_line ?? '',
@@ -768,6 +792,7 @@ export function assemble(rowsByTable, { me } = {}) {
       cover: x.cover && typeof x.cover === 'object' && !Array.isArray(x.cover) ? x.cover : {}, sections: Array.isArray(x.sections) ? x.sections : [],
     })),
     ...(all('outreach_voice')[0] ? { outreachVoice: voiceOf(all('outreach_voice')[0]) } : {}),
+    ...(all('outreach_engine')[0] ? { outreachEngine: engineOf(all('outreach_engine')[0]) } : {}),
     outreachDrafts: all('outreach_drafts').sort((a, b) => cmp(b.created_at || '', a.created_at || '') || cmp(a.id, b.id)).map((x) => ({
       id: x.id, companyId: x.company_id ?? '', companyName: x.company_name ?? '', domain: x.domain ?? '', contactIds: [...(x.contact_ids || [])],
       recipients: Array.isArray(x.recipients) ? x.recipients : [], mailboxId: x.mailbox_id ?? '', subject: x.subject ?? '', body: x.body ?? '',

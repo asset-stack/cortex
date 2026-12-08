@@ -156,6 +156,13 @@ stays hidden). Then:
    are typed here, never committed).
 4. Check with `select to_regclass('public.outreach_drafts');` (named) or the `done` row.
 
+**Daily drafts** (`docs/PHASE2.md` §67, after 0029): run `0030_outreach_engine.sql`. Add `APOLLO_API_KEY` to the `google`
+function's secrets (a MASTER key: Apollo → Settings → Integrations → API keys, "Set as master key"; the people search
+needs it) and redeploy the function. The 5-minute schedule uses 0022's address and token, so 0022 must be set up. Then in
+Settings → Outreach → **Daily drafts** (the SuperAdmin): markets, industry keywords, job titles and sizes, then **On**.
+Each organisation costs about 2 to 4 Apollo credits (two reveals) and a few Kimi calls; 200 a day is roughly 400 to 800
+credits. Check with `select to_regclass('public.outreach_engine');` (named) or the `done` row.
+
 Once 0018 has run, the SuperAdmin's Cortex links every existing deal to its company and outreach contact by
 itself. `0019_crm_backfill.sql` is optional: it does the same in SQL and adds the trigger that gives Closed won on a
 prospect its contract to-do (`docs/PHASE2.md` §31). Check it with

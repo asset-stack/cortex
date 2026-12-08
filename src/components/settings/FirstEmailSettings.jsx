@@ -147,13 +147,66 @@ function SameOrganisation() {
   );
 }
 
-/** The three sections, once 0029 has run. `boxes`: outreach.draftMailboxes()'s list, or null while loading. */
+// The daily run (0030, §67): on/off, how many a day, and who Apollo looks for. The SuperAdmin's; its numbers are the run's.
+const engineForm = (e) => ({
+  active: Boolean(e.active), dailyTarget: String(e.dailyTarget ?? 200), weekdaysOnly: e.weekdaysOnly !== false, perOrg: String(e.perOrg || 2),
+  locations: (e.locations || []).join('\n'), keywords: (e.keywords || []).join('\n'), titles: (e.titles || []).join('\n'), sizes: (e.sizes || []).join('\n'),
+});
+function DailyRun() {
+  const { state, actions, missing } = useStore();
+  const engine = state.outreachEngine;
+  const editable = isSuperadmin(state);
+  const [form, setForm] = useState(() => engineForm(engine || {}));
+  const [saved, setSaved] = useState('');
+  useEffect(() => { setForm(engineForm(engine || {})); }, [engine]);
+  if (missing.includes('outreach_engine') || !engine) return null;
+  const set = (k) => (e) => { setSaved(''); setForm((f) => ({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value })); };
+  const dirty = JSON.stringify(form) !== JSON.stringify(engineForm(engine));
+  const save = () => setSaved(actions.saveEngine({ ...form }) ? 'Saved' : 'Couldn’t save');
+  const common = { readOnly: !editable };
+  const today = engine.day ? `${engine.dayCount} of ${engine.dailyTarget} drafted on ${engine.day} · ${engine.dayCredits} Apollo credits` : 'Not run yet';
+  return (
+    <section className="rounded-[26px] glass glass-rim p-5 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="font-extrabold text-[16px]">Daily drafts</h2>
+        <label className="flex items-center gap-2 text-[13.5px] font-semibold">
+          <input type="checkbox" checked={form.active} onChange={set('active')} disabled={!editable} className="h-4 w-4" />On
+        </label>
+      </div>
+      <p className="mt-1 text-[13px] dim">{today}{engine.lastRun ? ` · last run ${engine.lastRun.slice(0, 16).replace('T', ' ')}` : ''}</p>
+      {engine.lastError && <p role="alert" className="mt-1 text-[13px] text-amber-200">{engine.lastError}</p>}
+      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        <Field label="Drafts a day" type="number" min={0} max={1000} value={form.dailyTarget} onChange={set('dailyTarget')} {...common} />
+        <label className="flex flex-col gap-1.5">
+          <span className="text-[12px] dimmer">People per organisation</span>
+          <select className="field" value={form.perOrg} onChange={set('perOrg')} disabled={!editable}><option value="2">Two</option><option value="1">One</option></select>
+        </label>
+        <Field label="Countries or regions (one a line)" value={form.locations} onChange={set('locations')} multiline rows={4} {...common} />
+        <Field label="Industry keywords (one a line)" value={form.keywords} onChange={set('keywords')} multiline rows={4} {...common} />
+        <Field label="Job titles (one a line, best first)" value={form.titles} onChange={set('titles')} multiline rows={4} {...common} />
+        <Field label="Company sizes (one a line, e.g. 201,1000)" value={form.sizes} onChange={set('sizes')} multiline rows={4} {...common} />
+        <label className="flex items-center gap-2 text-[13.5px]">
+          <input type="checkbox" checked={form.weekdaysOnly} onChange={set('weekdaysOnly')} disabled={!editable} className="h-4 w-4" />Weekdays only (Sydney)
+        </label>
+      </div>
+      {editable && (
+        <div className="mt-4 flex items-center gap-3">
+          <button type="button" onClick={save} disabled={!dirty} className={cn(BTN, 'btn-primary')}>Save</button>
+          {saved && <span role="status" className="text-[13px] dim">{saved}</span>}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** The sections, once 0029 has run (the daily run once 0030 has). `boxes`: outreach.draftMailboxes()'s list, or null while loading. */
 export default function FirstEmailSettings({ boxes }) {
   const { missing } = useStore();
   if (missing.includes('outreach_drafts')) return null;
   return (
     <>
       <Voice boxes={boxes} />
+      <DailyRun />
       <DoNotEmail />
       <SameOrganisation />
     </>

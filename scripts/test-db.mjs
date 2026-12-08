@@ -57,6 +57,7 @@ const migration26 = await readFile(new URL('supabase/migrations/0026_task_order_
 const migration27 = await readFile(new URL('supabase/migrations/0027_proposal_docs.sql', root), 'utf8');
 const migration28 = await readFile(new URL('supabase/migrations/0028_proposal_tracking.sql', root), 'utf8');
 const migration29 = await readFile(new URL('supabase/migrations/0029_outreach_drafts.sql', root), 'utf8');
+const migration30 = await readFile(new URL('supabase/migrations/0030_outreach_engine.sql', root), 'utf8');
 const setupAdmins = await readFile(new URL('supabase/setup-admins.sql', root), 'utf8');
 
 // The parts of a Supabase project the migration relies on. auth.uid() / auth.jwt() read the same
@@ -7390,6 +7391,72 @@ async function phase29(ctx) {
   return ctx;
 }
 
+async function phase30(ctx) {
+  const { boss, david } = ctx;
+  // 144. 0030 runs on top, whole, again and statement by statement. The daily run: settings are the SuperAdmin's, its
+  // numbers the function's; a run is claimed one at a time, counts start again each Sydney day and stop at the target;
+  // a run's draft is kept only for an organisation that isn't blocked; the 5-minute tick calls outreach-engine once on.
+  await as(null);
+  const run = async () => db.exec(migration30).then((r) => ({ error: null, done: r.at(-1)?.rows?.[0]?.done ?? null }),
+    async (e) => { await db.exec('rollback').catch(() => {}); return { error: e.message, done: null }; });
+  const first = await run();
+  const second = await run();
+  const splitErrors = await runSplit(db, migration30, { continueOnError: true });
+  if (first.error) { check('144. 0030 runs', false, first); return null; }
+  const res = {};
+  res.job = (await rows("select schedule from cron.job where jobname = 'cortex-outreach'")).map((r) => r.schedule);
+  await db.query('delete from net.calls');
+  await db.query('select private.outreach_engine_tick()');
+  res.tickOff = (await one('select count(*)::int as n from net.calls')).n;
+  await as(boss);
+  res.adminSets = (await db.query('update outreach_engine set active = true where id = 1 returning id')).rows.length;
+  await as(david);
+  const set = await one("update outreach_engine set active = true, weekdays_only = false, daily_target = 3, day_count = 99, last_error = 'x', running_until = now() + interval '1 hour' where id = 1 returning active, day_count, last_error, running_until is null as free");
+  res.superSets = set;
+  await as(null);
+  await db.query('select private.outreach_engine_tick()');
+  res.tickOn = (await rows('select url from net.calls')).map((r) => r.url);
+  // The run (secret key).
+  await db.exec('set role service_role');
+  await db.query("select set_config('request.jwt.claim.sub', '', false)");
+  const j1 = (await one('select public.outreach_engine_job() as j')).j;
+  res.claimed = { left: j1?.left, titles: j1?.titles?.length > 0, voice: typeof j1?.voice === 'object', email: j1?.email, compose: j1?.compose, knows: (j1?.known || []).includes('customer example') };
+  res.again = (await one('select public.outreach_engine_job() as j')).j;
+  res.blocked = (await one("select public.outreach_engine_check('customer.example', '{}') as b")).b.map((b) => b.code);
+  res.addBlocked = (await one(`select public.outreach_engine_add('{"domain":"customer.example","recipients":[{"email":"a@customer.example"}]}'::jsonb) as id`)).id;
+  const added = (await one(`select public.outreach_engine_add('{"domain":"new.example","company_name":"New Example","recipients":[{"name":"Pat","email":"pat@new.example"}],"subject":"Hi there","body":"Hey Pat,","market":"other"}'::jsonb) as id`)).id;
+  res.addTwice = (await one(`select public.outreach_engine_add('{"domain":"new.example","recipients":[]}'::jsonb) as id`)).id;
+  await db.query("select public.outreach_engine_finish(2, 6, '{\"i\": 1, \"pages\": {\"Australia|water\": 2}}'::jsonb, '')");
+  const j2 = (await one('select public.outreach_engine_job() as j')).j;
+  res.secondRun = { left: j2?.left, cursor: j2?.cursor };
+  await db.query("select public.outreach_engine_finish(1, 3, null, 'Apollo returned 500.')");
+  res.done = (await one('select public.outreach_engine_job() as j')).j;
+  await db.exec('reset role');
+  res.row = await one('select day_count, day_credits, last_error, running_until is null as free, cursor from outreach_engine where id = 1');
+  await db.query("update outreach_engine set day = day - 1 where id = 1");
+  await db.exec('set role service_role');
+  res.nextDay = (await one('select public.outreach_engine_job() as j')).j?.left;
+  await db.exec('reset role');
+  res.draft = await one('select status, created_by is null as nobody, company_name from outreach_drafts where id = $1', [added]);
+  res.userCant = await (async () => { await as(david); const e = await error('select public.outreach_engine_job()'); await as(null); return e !== null; })();
+  const want = {
+    job: ['*/5 * * * *'], tickOff: 0, adminSets: 0,
+    superSets: { active: true, day_count: 0, last_error: '', free: true },
+    tickOn: ['https://abcdef.supabase.co/functions/v1/google/outreach-engine'],
+    claimed: { left: 3, titles: true, voice: true, email: 'drafts@assetstackai.com', compose: true, knows: true },
+    again: null, blocked: ['customer'], addBlocked: null, addTwice: null,
+    secondRun: { left: 1, cursor: { i: 1, pages: { 'Australia|water': 2 } } }, done: null,
+    row: { day_count: 3, day_credits: 9, last_error: 'Apollo returned 500.', free: true, cursor: { i: 1, pages: { 'Australia|water': 2 } } },
+    nextDay: 3, draft: { status: 'draft', nobody: true, company_name: 'New Example' }, userCant: true,
+  };
+  await as(null);
+  await db.query('update outreach_engine set active = false where id = 1');
+  check('144. 0030: the daily run — the SuperAdmin\'s settings, the function\'s numbers, one run at a time, a new day starts again, the target stops it, blocked organisations get no draft, the 5-minute tick',
+    first.error === null && second.error === null && !splitErrors.length && first.done === 'Cortex 0030 applied' && stable(res) === stable(want),
+    { res, splitErrors, second });
+  return ctx;
+}
+
 // An unexpected exception (e.g. a policy now raising where a check expected 0 rows) is a failure too.
 try {
   const ctx = await main();
@@ -7421,7 +7488,8 @@ try {
   const ctx27 = ctx26 && await phase27(ctx26);
   const ctx28 = ctx27 && await phase28(ctx27);
   const ctx29 = ctx28 && await phase29(ctx28);
-  if (ctx29) await syncWriteCheck(ctx29);
+  const ctx30 = ctx29 && await phase30(ctx29);
+  if (ctx30) await syncWriteCheck(ctx30);
   if (ctx6) await editorRunCheck();
 } catch (e) {
   check('the run finished without an unexpected error', false, e.message);

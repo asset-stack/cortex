@@ -920,6 +920,12 @@ function firstEmailsDemo(data) {
   data.outreachDrafts ??= [];
   data.outreachSuppress ??= [];
   data.outreachAliases ??= [];
+  // 0030 (§67): the daily run, off, with sample markets.
+  data.outreachEngine ??= {
+    active: false, dailyTarget: 200, weekdaysOnly: true, locations: ['Australia', 'United States'], keywords: ['water utility', 'local government', 'ports'],
+    titles: ['asset manager', 'maintenance manager', 'engineering manager', 'operations manager'], sizes: ['201,1000', '1001,5000'], perOrg: 2,
+    day: '', dayCount: 0, dayCredits: 0, lastRun: '', lastError: '',
+  };
   if (data.outreachVoice) return;
   const josh = (data.mailboxes || []).find((m) => /josh/i.test(m.name)) || (data.mailboxes || [])[0];
   data.outreachVoice = {

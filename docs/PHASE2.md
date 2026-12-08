@@ -1953,3 +1953,21 @@ name), `autoMap` gives it back to the name.
   `outreach_aliases`. The mailbox connect asks for `gmail.compose` too (drafts only); `outreach_draft_mailboxes()` says which
   connections have it.
 - **Not yet**: follow-ups, reply drafts, the learning loop and Apollo lookups (the playbook's routines keep those for now).
+
+## 67. Daily drafts: 200 first emails a day into Gmail (0030)
+
+- **What**: once **Daily drafts** is on (Settings → Outreach, the SuperAdmin), Cortex writes up to the day's number (200 by
+  default, weekdays only, Sydney's day) of first emails on its own and saves each as a DRAFT in the drafts mailbox's Gmail.
+  Nothing is sent: they wait in Gmail Drafts for a person (no cap on how many wait). Each shows in Outreach → First emails
+  (In Gmail), made by nobody (the run); one that fails the checks waits under To save instead.
+- **How a run goes** (`outreach-engine`, every 5 minutes, the schedule's token; one run at a time, up to 4 drafts and about 90
+  seconds each): the next of the searches (every location with every industry keyword) gives the next page of Apollo people
+  (`mixed_people/api_search`: free, job titles best first, verified emails only, company sizes); organisations Cortex already
+  knows (any company, any first email not dropped) are passed over before anything is paid for; two people each are revealed
+  (`people/bulk_match`, credits) and only `verified` addresses kept; `outreach_engine_check()` skips blocked ones (0029's
+  rules); Kimi researches and writes as §66 (an organisation with no fact that checks out is skipped, never guessed); the
+  email is built (`assembleEmail()` = the app's `assembleBody()`) and checked (`engineProblems()`); kept
+  (`outreach_engine_add()`, which checks again and keeps one per organisation) and saved to Gmail. A search that runs out is
+  left out from then on (`cursor`).
+- **Numbers**: the day, drafts made, credits used, last run and error are the function's (`outreach_engine_finish()`), shown
+  on Settings and First emails.

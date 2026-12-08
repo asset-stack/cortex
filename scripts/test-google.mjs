@@ -3925,5 +3925,125 @@ await check('outreach-draft: refused before Gmail when blocked, already saved, b
   assert.equal(view.to(`${RPC}/outreach_draft_for_gmail`).length, 0);
 });
 
+// ── The daily run (0030, §67) ────────────────────────────────────────────────────────────────────────────────────────
+
+const APOLLO_SEARCH = 'https://api.apollo.io/api/v1/mixed_people/api_search';
+const APOLLO_MATCH = 'https://api.apollo.io/api/v1/people/bulk_match';
+const ENGINE_ENV = { ...KIMI_ENV, APOLLO_API_KEY: 'apollo-test' };
+const CRON_TOKEN = '12345678-1234-4234-8234-123456789012';
+const engineJob = (over = {}) => ({
+  left: 2, per_org: 2, cursor: {}, locations: ['Australia'], keywords: ['water utility'], titles: ['asset manager', 'operations manager'], sizes: ['201,1000'],
+  voice: { sender_name: 'Ana Example', home_tld: 'au', client_line: 'At AssetStack, we work with councils.', client_line_other: 'At AssetStack, we work with utilities.',
+    show_line: "I'd love the chance to show you how that could work for [company].", opt_out: "If this isn't for you, just say and I won't write again.",
+    asks: ['Worth a short chat?'], closes: ['No rush.'], signoff: '', capabilities: [{ industries: ['water'], text: 'Engineers grade assets from phone photos.' }], banned: [], hook_months: 12 },
+  mailbox: BOX_ID, active: true, email: 'drafts@assetstackai.com', refresh_token: 'rt-box', client: 'default', compose: true, known: ['old water co'], ...over,
+});
+const person = (id, org, title, extra = {}) => ({ id, first_name: id.toUpperCase(), title, organization: { name: org }, ...extra });
+function engineRoutes({ job = engineJob(), people, matches, blocks = () => [], add = (b) => `d-${b.p_draft.domain}`, over = {} } = {}) {
+  let k = 0;
+  return {
+    [`${RPC}/cron_check`]: (c) => reply(200, c.json().p_token === CRON_TOKEN),
+    [`${RPC}/outreach_engine_job`]: () => reply(200, job),
+    [`${RPC}/outreach_engine_check`]: (c) => reply(200, blocks(c.json())),
+    [`${RPC}/outreach_engine_add`]: (c) => reply(200, add(c.json())),
+    [`${RPC}/outreach_draft_saved`]: () => reply(200, true),
+    [`${RPC}/outreach_engine_finish`]: () => new Response(null, { status: 204 }),
+    [APOLLO_SEARCH]: () => reply(200, { people }),
+    [APOLLO_MATCH]: (c) => reply(200, { matches: c.json().details.map((d) => (matches[d.id] ? { ...matches[d.id], id: d.id } : null)) }),
+    [KIMI_SEARCH]: searchReply,
+    [KIMI_FETCH]: () => reply(200, { markdown: QUOTE }),
+    [KIMI]: () => {
+      k += 1;
+      return k % 2 === 1
+        ? reply(200, { choices: [{ message: { content: JSON.stringify([{ quote: QUOTE, url: 'https://news.example/riverbend', date: '2026-11-12', kind: 'dated', fact: 'Funding.' }]) } }] })
+        : reply(200, { choices: [{ message: { content: JSON.stringify({ subject: 'Mains renewal funding', opener: 'They secured funding last month.', question: 'I was wondering how your team will record the condition of the mains.', capability: 'Engineers grade assets from phone photos.' }) } }] });
+    },
+    [DRAFTS]: () => reply(200, { id: `r-${Math.random().toString(36).slice(2, 8)}` }),
+    ...over,
+  };
+}
+const verified = (id, email, org, extra = {}) => ({ id, first_name: id[0].toUpperCase() + id.slice(1), last_name: 'Example', title: 'Asset manager', email, email_status: 'verified', organization: { name: org, primary_domain: email.split('@')[1], industry: 'Water utility' }, ...extra });
+
+await check('outreach-engine: the schedule’s token only; off or done → nothing called', async () => {
+  let r = await run('outreach-engine', { auth: '', body: { token: 'nope' }, env: ENGINE_ENV, routes: engineRoutes() });
+  assert.equal(r.status, 403);
+  r = await run('outreach-engine', { auth: '', body: { token: CRON_TOKEN }, env: ENGINE_ENV, routes: engineRoutes({ job: null }) });
+  assert.deepEqual(r.data, { ok: true, skipped: true });
+  assert.equal(r.to(APOLLO_SEARCH).length, 0);
+  assert.equal(r.to(`${RPC}/outreach_engine_finish`).length, 0);
+});
+
+await check('outreach-engine: Apollo’s free search, known organisations skipped before any reveal, two people revealed each (verified only), blocked ones skipped, the rest written and saved as Gmail DRAFTS up to the run’s share', async () => {
+  const people = [
+    person('p1', 'Riverbend Water', 'Operations manager'), person('p2', 'Riverbend Water', 'Asset manager'), person('p3', 'Riverbend Water', 'Analyst'),
+    person('p4', 'Old Water Co', 'Asset manager'), person('p5', 'Blocked Water', 'Asset manager'), person('p6', 'Lakeside Water', 'Asset manager'),
+    person('p7', 'Third Water', 'Asset manager'),
+  ];
+  const matches = {
+    p1: verified('pat', 'pat@riverbend.example', 'Riverbend Water'), p2: verified('sam', 'sam@riverbend.example', 'Riverbend Water'),
+    p5: verified('bo', 'bo@blocked.example', 'Blocked Water'), p6: verified('lee', 'lee@lakeside.example', 'Lakeside Water', { email_status: 'unverified' }),
+    p7: verified('tia', 'tia@third.example', 'Third Water'),
+  };
+  const r = await run('outreach-engine', { auth: '', body: { token: CRON_TOKEN }, env: ENGINE_ENV, routes: engineRoutes({
+    people, matches, blocks: (b) => (b.p_domain === 'blocked.example' ? [{ code: 'contacted' }] : []),
+  }) });
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual({ saved: r.data.saved, held: r.data.held, skipped: r.data.skipped, error: r.data.error }, { saved: 2, held: 0, skipped: 2, error: '' });
+  const [search] = r.to(APOLLO_SEARCH);
+  assert.equal(search.headers.get('x-api-key'), 'apollo-test');
+  assert.deepEqual(search.json(), { person_titles: ['asset manager', 'operations manager'], include_similar_titles: true, contact_email_status: ['verified'], page: 1, per_page: 100,
+    organization_locations: ['Australia'], q_keywords: 'water utility', organization_num_employees_ranges: ['201,1000'] });
+  const revealed = r.to(APOLLO_MATCH).flatMap((c) => c.json().details.map((d) => d.id));
+  assert.ok(!revealed.includes('p4'), 'a known organisation is never revealed');
+  assert.ok(!revealed.includes('p3'), 'two people per organisation, best titles first');
+  assert.deepEqual(revealed.filter((x) => ['p1', 'p2'].includes(x)).sort(), ['p1', 'p2']);
+  assert.equal(r.to(`${RPC}/outreach_engine_check`).length, 3, 'Lakeside has no verified email: never checked');
+  const adds = r.to(`${RPC}/outreach_engine_add`).map((c) => c.json().p_draft);
+  assert.deepEqual(adds.map((a) => [a.domain, a.recipients.map((x) => x.email)]), [['riverbend.example', ['sam@riverbend.example', 'pat@riverbend.example']], ['third.example', ['tia@third.example']]]);
+  const body = adds[0].body;
+  assert.ok(body.startsWith('Hey Sam and Pat,') && body.includes('At AssetStack, we work with utilities.') && body.includes("If this isn't for you"), body);
+  assert.equal(r.to(DRAFTS).length, 2);
+  assert.equal(r.to(GMAIL).length, 0, 'never sends');
+  const [fin] = r.to(`${RPC}/outreach_engine_finish`).map((c) => c.json());
+  assert.equal(fin.p_count, 2);
+  assert.equal(fin.p_error, '');
+  assert.ok(fin.p_credits >= 3);
+  assert.deepEqual(fin.p_cursor, { i: 0, pages: { 'Australia|water utility': -1 } }, 'a short page: that search ran out');
+});
+
+await check('outreach-engine: a draft that fails the checks stays in Cortex (held, no Gmail); missing keys or connection finish with the reason', async () => {
+  const people = [person('p1', 'Riverbend Water', 'Asset manager')];
+  const matches = { p1: verified('pat', 'pat@riverbend.example', 'Riverbend Water') };
+  let r = await run('outreach-engine', { auth: '', body: { token: CRON_TOKEN }, env: ENGINE_ENV, routes: engineRoutes({
+    people, matches, job: engineJob({ voice: { ...engineJob().voice, client_line_other: '', client_line: 'Has a dash — here.' } }),
+  }) });
+  assert.equal(r.data.held, 1);
+  assert.equal(r.data.saved, 0);
+  assert.equal(r.to(DRAFTS).length, 0);
+  for (const [env, job, re] of [
+    [KIMI_ENV, engineJob(), /APOLLO_API_KEY/], [ENGINE_ENV, engineJob({ compose: false }), /allow drafts/], [ENGINE_ENV, engineJob({ refresh_token: '' }), /Connect Gmail/],
+  ]) {
+    r = await run('outreach-engine', { auth: '', body: { token: CRON_TOKEN }, env, routes: engineRoutes({ people, matches, job }) });
+    assert.equal(r.status, 200);
+    assert.match(r.data.error, re);
+    assert.equal(r.to(APOLLO_SEARCH).length, 0);
+    assert.match(r.to(`${RPC}/outreach_engine_finish`)[0].json().p_error, re);
+  }
+  r = await run('outreach-engine', { auth: '', body: { token: CRON_TOKEN }, env: ENGINE_ENV, routes: engineRoutes({ people, matches, over: { [APOLLO_SEARCH]: () => reply(403, {}) } }) });
+  assert.match(r.data.error, /master API key/);
+});
+
+await check('assembleEmail (the function) and assembleBody (the app) build the same email', async () => {
+  const od = await import('../src/lib/outreachDraft.js');
+  const v = engineJob().voice;
+  const voice = g.voiceFrom(v);
+  const recipients = [{ name: 'Brett Smith' }, { name: 'Mitch Jones' }];
+  const parts = { opener: 'A.', question: 'B?', capability: 'C.' };
+  for (const home of [true, false]) for (const n of [0, 1, 5]) {
+    assert.equal(g.assembleEmail({ recipients, company: 'X Co', parts, voice, home, n }), od.assembleBody({ recipients, company: 'X Co', parts, voice, home, n }));
+  }
+  assert.equal(g.siteDomain('https://www.Example.com.au/x'), od.domainOf('https://www.Example.com.au/x'));
+});
+
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed');
 process.exit(failures ? 1 : 0);

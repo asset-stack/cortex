@@ -1135,6 +1135,17 @@ function createActions(mutate, mode) {
       d.outreachVoice = cleanVoice({ ...d.outreachVoice, ...patch });
       return true;
     }),
+    // The daily run's settings (0030, §67): the SuperAdmin's.
+    saveEngine: (patch = {}) => !absent('outreach_engine') && mutate((d) => {
+      if (!isSuperadmin(d) || !d.outreachEngine) return false;
+      const e = { ...d.outreachEngine, ...patch };
+      d.outreachEngine = {
+        ...d.outreachEngine, active: Boolean(e.active), dailyTarget: Math.min(1000, Math.max(0, Math.round(Number(e.dailyTarget) || 0))), weekdaysOnly: e.weekdaysOnly !== false,
+        locations: lines(e.locations, 30, 100), keywords: lines(e.keywords, 30, 100), titles: lines(e.titles, 20, 100), sizes: lines(e.sizes, 10, 20).filter((x) => /^\d+,\d*$/.test(x)),
+        perOrg: Number(e.perOrg) === 1 ? 1 : 2,
+      };
+      return true;
+    }),
     addSuppress: (value, reason = '', until = '') => !absent('outreach_suppress') && editing('outreach', (d) => {
       const v = suppressValue(value);
       if (!v || (d.outreachSuppress || []).some((x) => x.value === v)) return false;
