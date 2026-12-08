@@ -56,6 +56,7 @@ const migration25 = await readFile(new URL('supabase/migrations/0025_task_templa
 const migration26 = await readFile(new URL('supabase/migrations/0026_task_order_moves.sql', root), 'utf8');
 const migration27 = await readFile(new URL('supabase/migrations/0027_proposal_docs.sql', root), 'utf8');
 const migration28 = await readFile(new URL('supabase/migrations/0028_proposal_tracking.sql', root), 'utf8');
+const migration29 = await readFile(new URL('supabase/migrations/0029_outreach_drafts.sql', root), 'utf8');
 const setupAdmins = await readFile(new URL('supabase/setup-admins.sql', root), 'utf8');
 
 // The parts of a Supabase project the migration relies on. auth.uid() / auth.jwt() read the same
@@ -5317,6 +5318,14 @@ async function syncWriteCheck({ david, alice, boss, hello, early, newcomer, boar
       { id: uid(), mailbox: '', pinned: false, body: 'For every mailbox', author: david, createdAt: '2026-10-06T00:00:00.000Z' },
     ],
     outreachSheet: 'https://docs.google.com/spreadsheets/d/1ExampleSyncCheckSheetId0123456789/edit#gid=0',
+    // First emails (0029): a draft (who wrote it and when are the database's), the lists.
+    outreachDrafts: [{
+      id: uid(), companyId: cli, companyName: 'Example Client', domain: 'sync-check.example', contactIds: [], recipients: [{ name: 'Pat', email: 'pat@sync-check.example', role: 'Finance' }],
+      mailboxId: mbx, subject: 'Sync check', body: 'Hey Pat,\n\nText.', hook: { kind: 'standing', url: 'https://sync-check.example' }, capability: 'One record.',
+      market: 'other', status: 'draft', gmailDraftId: '', savedAt: '', sentAt: '', createdBy: david, createdAt: '2026-10-25T00:00:00.000Z',
+    }],
+    outreachSuppress: [{ id: uid(), value: 'no@sync-check.example', reason: 'Asked', until: '2027-01-01', createdBy: david, createdAt: '2026-10-25T00:00:00.000Z' }],
+    outreachAliases: [{ id: uid(), alias: 'mail.sync-check.example', canonical: 'sync-check.example', createdBy: david, createdAt: '2026-10-25T00:00:00.000Z' }],
     // Proposal templates (0027).
     proposalTemplates: [{ id: uid(), name: 'Sync template', title: 'AssetStack for [client]', intro: '', terms: 'Terms', items: [{ id: 'li-t', desc: 'Licence', qty: 1, unit: 18 }],
       gst: true, cover: { headline: 'One record', stats: [{ value: '5', label: 'states' }] }, sections: [{ id: 's1', heading: 'Summary', cards: [{ title: 'A' }] }],
@@ -5354,7 +5363,7 @@ async function syncWriteCheck({ david, alice, boss, hello, early, newcomer, boar
   });
   // Columns the database sets itself whatever a signed-in request sends (protect_outreach_note: a note's date is when
   // it was saved): compared without them here, and checked to be the server's below.
-  const SERVER_SET = { outreach_notes: ['created_at'], crm_entries: ['created_at'], deals: ['created_at', 'stage_at', 'closed_at', 'lost_from'] };
+  const SERVER_SET = { outreach_notes: ['created_at'], crm_entries: ['created_at'], deals: ['created_at', 'stage_at', 'closed_at', 'lost_from'], outreach_drafts: ['created_at'] };
   const withoutServerSet = (table, r) => {
     const x = { ...r };
     (SERVER_SET[table] || []).forEach((c) => { delete x[c]; });
@@ -7292,6 +7301,95 @@ async function phase28(ctx) {
   return ctx;
 }
 
+async function phase29(ctx) {
+  const { boss, hello, david } = ctx;
+  // 143. 0029 runs on top, whole, again and statement by statement. First emails: the voice is the SuperAdmin's; drafts
+  // follow Outreach (one per organisation unless dropped; a person never marks one in Gmail or changes one that is);
+  // outreach_check() says who can't be emailed; only the secret key reads a draft for Gmail and marks it saved.
+  await as(null);
+  const run = async () => db.exec(migration29).then((r) => ({ error: null, done: r.at(-1)?.rows?.[0]?.done ?? null }),
+    async (e) => { await db.exec('rollback').catch(() => {}); return { error: e.message, done: null }; });
+  const first = await run();
+  const second = await run();
+  const splitErrors = await runSplit(db, migration29, { continueOnError: true });
+  if (first.error) { check('143. 0029 runs', false, first); return null; }
+  const res = {};
+  const box = (await one("insert into outreach_mailboxes (name, addresses) values ('Drafts box', array['drafts@assetstackai.com']) returning id")).id;
+  await db.query("insert into private.outreach_gmail (mailbox_id, email, refresh_token, scopes) values ($1, 'drafts@assetstackai.com', 'rt-1', 'openid email https://www.googleapis.com/auth/gmail.readonly')", [box]);
+  await db.query("insert into outreach_threads (mailbox_id, thread_id, sender, prospect_email, subject, first_at, first_day, reply_at) values ($1, 'w1', 'drafts@assetstackai.com', 'a@sub.warm.example', 'Hi', '2026-10-01T00:00:00Z', '2026-10-01', '2026-10-05T00:00:00Z'), ($1, 's1', 'drafts@assetstackai.com', 'b@sent.example', 'Hi', '2026-09-01T00:00:00Z', '2026-09-01', null)", [box]);
+  await db.query("insert into clients (name, lifecycle, domain) values ('Customer Example', 'customer', 'www.customer.example')");
+  // The voice: everyone with Outreach reads, only the SuperAdmin writes.
+  await as(boss);
+  res.adminVoice = (await db.query("update outreach_voice set sender_name = 'Boss' where id = 1 returning id")).rows.length;
+  await as(david);
+  res.superVoice = (await db.query("update outreach_voice set sender_name = 'Ana', mailbox_id = $1, client_line = 'We work with councils.' where id = 1 returning id", [box])).rows.length;
+  // Hello: no Outreach, then view, then edit.
+  await as(null);
+  const helloAccess = await rows("select module, level from module_access where user_id = $1 and module = 'outreach'", [hello]);
+  const setHello = async (level) => { await as(null); await db.query("delete from module_access where user_id = $1 and module = 'outreach'", [hello]); await db.query("insert into module_access (user_id, module, level) values ($1, 'outreach', $2)", [hello, level]); await as(hello); };
+  await setHello('none');
+  res.noneSees = (await rows('select id from outreach_voice')).length + (await rows('select id from outreach_drafts')).length;
+  res.noneCheck = (await one("select public.outreach_check('x.example') as c")).c;
+  await setHello('view');
+  res.viewVoice = (await rows('select id from outreach_voice')).length;
+  res.viewWrite = (await error("insert into outreach_drafts (domain, subject) values ('fresh.example', 'Hi')")) !== null;
+  await setHello('edit');
+  const d1 = await one("insert into outreach_drafts (domain, subject, body, recipients, status, gmail_draft_id, created_by) values ('fresh.example', 'Mains renewal', 'Hey Pat,', '[{\"name\":\"Pat\",\"email\":\"pat@fresh.example\"}]', 'saved', 'fake', $1) returning id, status, gmail_draft_id, created_by", [boss]);
+  res.insertGuard = d1.status === 'draft' && d1.gmail_draft_id === '' && d1.created_by === hello;
+  res.twice = (await error("insert into outreach_drafts (domain) values ('fresh.example')")) !== null;
+  res.markSaved = (await one("update outreach_drafts set status = 'saved', gmail_draft_id = 'x', saved_at = now() where id = $1 returning status, gmail_draft_id, saved_at is null as nosave", [d1.id]));
+  // The checks.
+  await db.query("insert into outreach_suppress (value, reason) values ('no@lead.example', 'Asked'), ('paused.example', '')");
+  await db.query("insert into outreach_suppress (value, until) values ('old.example', '2020-01-01')");
+  await db.query("insert into outreach_aliases (alias, canonical) values ('mail.lead.example', 'lead.example')");
+  res.badValue = (await error("insert into outreach_suppress (value) values ('Not An Address')")) !== null;
+  const codes = async (domain, emails = [], draft = null) => ((await one('select public.outreach_check($1, $2, $3) as c', [domain, emails, draft])).c || []).map((b) => b.code).join(',');
+  res.checks = {
+    fresh: await codes('fresh.example', ['pat@fresh.example'], d1.id), drafted: await codes('fresh.example'), customer: await codes('customer.example'),
+    suppressedEmail: await codes('lead.example', ['no@lead.example']), alias: await codes('mail.lead.example', ['no@lead.example']),
+    suppressedDomain: await codes('paused.example'), ended: await codes('old.example'), warm: await codes('warm.example'), contacted: await codes('sent.example'),
+    free: await codes('', ['someone@gmail.com']),
+  };
+  // Dropped frees the organisation; a person never edits one that isn't a draft.
+  await db.query("update outreach_drafts set status = 'dropped' where id = $1", [d1.id]);
+  res.afterDrop = await codes('fresh.example');
+  const d2 = await one("insert into outreach_drafts (domain, subject, body, recipients) values ('fresh.example', 'Mains renewal', 'Hey Pat,', '[{\"name\":\"Pat\",\"email\":\"pat@fresh.example\"}]') returning id");
+  // The secret key: read for Gmail (compose missing, then there), mark saved once.
+  await as(null);
+  await db.exec('set role service_role');
+  await db.query("select set_config('request.jwt.claim.sub', '', false)");
+  const g1 = (await one('select public.outreach_draft_for_gmail($1) as g', [d2.id])).g;
+  await db.exec('reset role');
+  await db.query("update private.outreach_gmail set scopes = scopes || ' https://www.googleapis.com/auth/gmail.compose' where mailbox_id = $1", [box]);
+  await db.exec('set role service_role');
+  const g2 = (await one('select public.outreach_draft_for_gmail($1) as g', [d2.id])).g;
+  res.forGmail = { status: g1.status, sender: g1.sender_name, mailbox: g1.mailbox === box, email: g1.email, token: g1.refresh_token, compose: [g1.compose, g2.compose], blocks: g2.blocks, active: g2.active };
+  res.saved = [(await one("select public.outreach_draft_saved($1, 'r-9', $2) as ok", [d2.id, box])).ok, (await one("select public.outreach_draft_saved($1, 'r-10', $2) as ok", [d2.id, box])).ok];
+  await db.exec('reset role');
+  await as(hello);
+  const after = await one("update outreach_drafts set body = 'Changed', status = 'sent' where id = $1 returning body, status, gmail_draft_id, sent_at is not null as stamped", [d2.id]);
+  res.afterSaved = after;
+  res.userCantRead = (await error('select public.outreach_draft_for_gmail($1)', [d2.id])) !== null;
+  res.boxes = (await one('select public.outreach_draft_mailboxes() as b')).b.filter((b) => b.mailbox === box).map((b) => [b.email, b.compose]);
+  res.deleteSaved = (await db.query('delete from outreach_drafts where id = $1 returning id', [d2.id])).rows.length;
+  await as(null);
+  await db.query("delete from module_access where user_id = $1 and module = 'outreach'", [hello]);
+  for (const a of helloAccess) await db.query('insert into module_access (user_id, module, level) values ($1, $2, $3)', [hello, a.module, a.level]);
+  const want = {
+    adminVoice: 0, superVoice: 1, noneSees: 0, noneCheck: null, viewVoice: 1, viewWrite: true, insertGuard: true, twice: true,
+    markSaved: { status: 'draft', gmail_draft_id: '', nosave: true }, badValue: true,
+    checks: { fresh: '', drafted: 'drafted', customer: 'customer', suppressedEmail: 'suppressed', alias: 'suppressed', suppressedDomain: 'suppressed', ended: '', warm: 'warm', contacted: 'contacted', free: '' },
+    afterDrop: '',
+    forGmail: { status: 'draft', sender: 'Ana', mailbox: true, email: 'drafts@assetstackai.com', token: 'rt-1', compose: [false, true], blocks: [], active: true },
+    saved: [true, false], afterSaved: { body: 'Hey Pat,', status: 'sent', gmail_draft_id: 'r-9', stamped: true }, userCantRead: true,
+    boxes: [['drafts@assetstackai.com', true]], deleteSaved: 0,
+  };
+  check('143. 0029: first emails — the SuperAdmin\'s voice, Outreach-scoped drafts (one per organisation, never marked in Gmail by a person), outreach_check, and the secret key\'s read and saved',
+    first.error === null && second.error === null && !splitErrors.length && first.done === 'Cortex 0029 applied' && stable(res) === stable(want),
+    { res, splitErrors, second });
+  return ctx;
+}
+
 // An unexpected exception (e.g. a policy now raising where a check expected 0 rows) is a failure too.
 try {
   const ctx = await main();
@@ -7322,7 +7420,8 @@ try {
   const ctx26 = ctx25 && await phase26(ctx25);
   const ctx27 = ctx26 && await phase27(ctx26);
   const ctx28 = ctx27 && await phase28(ctx27);
-  if (ctx28) await syncWriteCheck(ctx28);
+  const ctx29 = ctx28 && await phase29(ctx28);
+  if (ctx29) await syncWriteCheck(ctx29);
   if (ctx6) await editorRunCheck();
 } catch (e) {
   check('the run finished without an unexpected error', false, e.message);

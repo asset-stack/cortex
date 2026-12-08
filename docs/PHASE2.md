@@ -1919,3 +1919,37 @@ name), `autoMap` gives it back to the name.
 - **Proposals**: titles and section headings wrap to two lines instead of being cut off.
 - **Bell**: tabs (All, Mentions, Tasks, Sales) once there are two kinds, **Mark all read**, and a snooze says
   "Snoozed … until …" with **Undo**.
+
+## 66. First emails: Kimi writes, Gmail keeps the draft (0029)
+
+- **What**: on a prospect company's record, **Email** picks one or two of its contacts, says whether the organisation can be
+  emailed (not on the never-email list, not a customer, never replied, never emailed, no other first email), and **Write
+  with Kimi** researches and writes the email. It opens in **Outreach → First emails**: edit the subject and text, see the
+  fact it rests on (the quoted sentence, its page, its date, where it was checked), then **Save to Gmail drafts** puts it in
+  the drafts mailbox's Gmail Drafts. Send it from Gmail by hand, in their business hours, 2 to 3 minutes apart, then **Mark
+  sent**. **Drop** frees the organisation for another one. Cortex never sends outreach email.
+- **The email** (the playbook's Style A): "Hey Brett and Mitch,", the fact and a question about one job it brings, the client
+  line and "I'd love the chance to show you how that could work for [company].", one capability sentence, the opt-out line
+  (outside the home market), the ask, a soft close (home market only), the sign-off. Kimi writes only the fact sentence, the
+  question and the subject, and picks the capability from the list; every fixed line is put in word for word
+  (`assembleBody()`).
+- **Research** (`outreach-write`): three differently worded Kimi searches (`/v1/tools/search_pro`) from `hook_months` ago;
+  Kimi picks up to three facts, each with one sentence quoted from a result; the first whose quote is on its page (Kimi's
+  `/v1/tools/fetch`), or else in the result itself, is used (`hook.verified` page | search). A dated fact older than the
+  window becomes a standing one (no date words). One retry when Kimi's parts break the rules. Nothing is stored by the
+  function.
+- **Checks** (`lintDraft()`, before Gmail; the function refuses the hard ones again): no dashes of any kind, square brackets,
+  placeholders, links or exclamation marks; subject 2 to 6 words without brackets; the playbook's banned phrases and the
+  voice's own; the client line and (outside the home market) the opt-out line word for word; one or two recipients.
+  Warnings: words outside 70 to 100, an opening line another draft uses.
+- **Who can't be emailed**: `outreach_check()` (0029) ⇄ `blocksFor()` (demo): the never-email list (an address or domain,
+  until a date or for good), a customer or former customer with the domain, a reply from anyone there (subdomains too:
+  warm), a first email already sent (contacted), another draft not dropped (also a unique index). Domains group through
+  **Same organisation** (alias → organisation's domain). Free mail never stands for an organisation.
+- **Data**: `outreach_voice` (one row; Outreach view reads, the SuperAdmin writes: written as, drafts mailbox, client lines,
+  show-you line, opt-out, asks and closes taken in turn, sign-off, capabilities tagged by industry, banned phrases, home
+  market domain ending, oldest fact in months), `outreach_drafts` (Outreach edit; `gmail_draft_id` / `saved_at` only by
+  `outreach_draft_saved()`; a person never changes the words of one that isn't a draft), `outreach_suppress`,
+  `outreach_aliases`. The mailbox connect asks for `gmail.compose` too (drafts only); `outreach_draft_mailboxes()` says which
+  connections have it.
+- **Not yet**: follow-ups, reply drafts, the learning loop and Apollo lookups (the playbook's routines keep those for now).

@@ -16,6 +16,7 @@ import { TABLES, assemble, columnsKey, diff, flatten, normalizeRow, stable } fro
 import { createSync } from '@/data/backend/sync';
 import { GateScreen, Spinner } from '@/components/auth/AuthGate';
 import { LEVELS, MODULES, ROLES, STAFF_DEFAULTS, canEdit, canEditBoard, canView, canViewBoard, isAdmin, isSuperadmin } from '@/lib/access';
+import { assembleBody, blocksFor, capabilitiesFor, cleanParts, demoParts, domainOf, isHome, lintDraft, parseCapabilities } from '@/lib/outreachDraft';
 import { BOARD_MODULES, FIRST_GROUP, FIRST_GROUP_COLOR, GROUP_COLORS, canMoveTask, findBoard, sortedItems, withItemPlaced } from '@/lib/boards';
 import { cleanOrder } from '@/lib/taskOrder';
 import {
@@ -1128,6 +1129,130 @@ function createActions(mutate, mode) {
       return d.listViews.length < before;
     }),
 
+    // ── First emails (0029, §66): Outreach edit; the voice is the SuperAdmin's ──
+    saveVoice: (patch = {}) => !absent('outreach_voice') && mutate((d) => {
+      if (!isSuperadmin(d) || !d.outreachVoice) return false;
+      d.outreachVoice = cleanVoice({ ...d.outreachVoice, ...patch });
+      return true;
+    }),
+    addSuppress: (value, reason = '', until = '') => !absent('outreach_suppress') && editing('outreach', (d) => {
+      const v = suppressValue(value);
+      if (!v || (d.outreachSuppress || []).some((x) => x.value === v)) return false;
+      (d.outreachSuppress ||= []).push({ id: uid(), value: v, reason: String(reason || '').trim().slice(0, 200), until: /^\d{4}-\d{2}-\d{2}$/.test(until) ? until : '', createdBy: d.me, createdAt: nowIso() });
+      return true;
+    }),
+    removeSuppress: (id) => !absent('outreach_suppress') && editing('outreach', (d) => {
+      const before = (d.outreachSuppress || []).length;
+      d.outreachSuppress = (d.outreachSuppress || []).filter((x) => x.id !== id);
+      return d.outreachSuppress.length < before;
+    }),
+    addAlias: (alias, canonical) => !absent('outreach_aliases') && editing('outreach', (d) => {
+      const a = domainOf(alias);
+      const c = domainOf(canonical);
+      if (!DOMAIN_RE.test(a) || !DOMAIN_RE.test(c) || a === c || (d.outreachAliases || []).some((x) => x.alias === a)) return false;
+      (d.outreachAliases ||= []).push({ id: uid(), alias: a, canonical: c, createdBy: d.me, createdAt: nowIso() });
+      return true;
+    }),
+    removeAlias: (id) => !absent('outreach_aliases') && editing('outreach', (d) => {
+      const before = (d.outreachAliases || []).length;
+      d.outreachAliases = (d.outreachAliases || []).filter((x) => x.id !== id);
+      return d.outreachAliases.length < before;
+    }),
+    // Kimi researches the organisation and writes the parts (live: the google function's outreach-write; demo: a plain
+    // sample), the voice's fixed lines go round them word for word, and it's kept as a draft here (status draft). One per
+    // organisation: refused when the organisation is blocked here (the database checks again before Gmail). → { ok, id }.
+    writeFirstEmail: async ({ companyId, contactIds = [], home = null } = {}) => {
+      if (absent('outreach_drafts')) return { ok: false, error: 'Run 0029 first (Settings shows the file).' };
+      const found = mode.read((s) => {
+        const company = (s.clients || []).find((c) => c.id === companyId);
+        if (!company || !canEdit(s, 'outreach')) return null;
+        const contacts = (company.contacts || []).filter((c) => contactIds.includes(c.id) && /@/.test(c.email || ''));
+        return { company, contacts, voice: s.outreachVoice || null, blocks: blocksFor(s, { domain: company.domain, emails: contacts.map((c) => c.email) }) };
+      });
+      if (!found) return { ok: false, error: 'You can’t write outreach emails.' };
+      const { company, contacts, voice, blocks } = found;
+      if (!contacts.length || contacts.length > 2) return { ok: false, error: 'Pick one or two contacts with an email address.' };
+      if (!voice) return { ok: false, error: 'Set up the email wording in Settings → Outreach first.' };
+      if (blocks.length) return { ok: false, error: 'This organisation can’t get a first email.', blocks };
+      const domain = domainOf(company.domain) || domainOf(contacts[0].email);
+      const atHome = home == null ? isHome(domain, voice) : Boolean(home);
+      const capabilities = capabilitiesFor(voice, company.sector);
+      let res;
+      if (mode.live) {
+        res = await mode.invoke('google/outreach-write', {
+          company: { name: company.name, domain, sector: company.sector || '', city: company.city || '' },
+          roles: contacts.map((c) => c.role || ''), capabilities, months: voice.hookMonths || 18, banned: voice.banned || [],
+        });
+        if (!res.ok) return res;
+      } else {
+        res = { ...demoParts(company.name, company.sector), capability: capabilities[0] || '' };
+      }
+      const parts = cleanParts(res);
+      const recipients = contacts.map((c) => ({ name: c.name || '', email: String(c.email).trim().toLowerCase(), role: c.role || '' }));
+      const id = uid();
+      const ok = editing('outreach', (d) => {
+        const n = (d.outreachDrafts || []).length;
+        const body = assembleBody({ recipients, company: company.name, parts, voice: d.outreachVoice, home: atHome, n });
+        if ((d.outreachDrafts || []).some((x) => x.domain === domain && x.status !== 'dropped')) return false;
+        (d.outreachDrafts ||= []).unshift({
+          id, companyId: company.id, companyName: company.name, domain, contactIds: contacts.map((c) => c.id), recipients,
+          mailboxId: d.outreachVoice?.mailboxId || '', subject: parts.subject, body, hook: res.hook && typeof res.hook === 'object' ? res.hook : {},
+          capability: parts.capability, market: atHome ? 'home' : 'other', status: 'draft', gmailDraftId: '', savedAt: '', sentAt: '',
+          createdBy: d.me, createdAt: nowIso(),
+        });
+        return true;
+      });
+      return ok ? { ok: true, id } : { ok: false, error: 'Couldn’t keep the draft (another first email for this organisation?).' };
+    },
+    // While it's a draft here: its subject, body, recipients (one or two) or mailbox.
+    updateFirstEmail: (id, patch = {}) => !absent('outreach_drafts') && editing('outreach', (d) => {
+      const x = (d.outreachDrafts || []).find((r) => r.id === id);
+      if (!x || x.status !== 'draft') return false;
+      if ('subject' in patch) x.subject = String(patch.subject || '').replace(/\s+/g, ' ').slice(0, 200);
+      if ('body' in patch) x.body = String(patch.body || '').slice(0, 4000);
+      if ('mailboxId' in patch) x.mailboxId = patch.mailboxId || '';
+      return true;
+    }),
+    // Into the mailbox's Gmail Drafts (live: the google function's outreach-draft; never sent). Refused while the
+    // playbook's checks find a problem. Demo: marked as if saved.
+    saveFirstEmailToGmail: async (id) => {
+      const found = mode.read((s) => {
+        const x = (s.outreachDrafts || []).find((r) => r.id === id);
+        if (!x || !canEdit(s, 'outreach')) return null;
+        return { x, voice: s.outreachVoice || {}, blocks: blocksFor(s, { domain: x.domain, emails: x.recipients.map((r) => r.email), draftId: x.id }) };
+      });
+      if (!found) return { ok: false, error: 'You can’t save outreach drafts.' };
+      if (found.x.status !== 'draft') return { ok: false, error: 'It’s already in Gmail.' };
+      if (found.blocks.length) return { ok: false, error: 'This organisation can’t get a first email.', blocks: found.blocks };
+      const lint = lintDraft({ ...found.x, home: found.x.market === 'home' }, found.voice);
+      if (lint.problems.length) return { ok: false, error: lint.problems[0] };
+      if (mode.live) {
+        await mode.flush(); // its latest words, before the function reads them
+        return mode.invoke('google/outreach-draft', { draft: id });
+      }
+      mutate((d) => {
+        const x = (d.outreachDrafts || []).find((r) => r.id === id);
+        if (!x || x.status !== 'draft') return false;
+        Object.assign(x, { status: 'saved', gmailDraftId: 'demo', savedAt: nowIso() });
+        return true;
+      });
+      return { ok: true, demo: true };
+    },
+    // Sent (by hand, from Gmail) or Dropped (frees the organisation for another first email).
+    setFirstEmailStatus: (id, status) => !absent('outreach_drafts') && editing('outreach', (d) => {
+      const x = (d.outreachDrafts || []).find((r) => r.id === id);
+      if (!x || !['sent', 'dropped'].includes(status) || x.status === status) return false;
+      if (status === 'sent' && x.status === 'dropped') return false;
+      x.status = status;
+      if (status === 'sent') x.sentAt = nowIso();
+      return true;
+    }),
+    removeFirstEmail: (id) => !absent('outreach_drafts') && editing('outreach', (d) => {
+      const before = (d.outreachDrafts || []).length;
+      d.outreachDrafts = (d.outreachDrafts || []).filter((x) => !(x.id === id && x.status === 'draft'));
+      return d.outreachDrafts.length < before;
+    }),
+
     // ── Proposals (0024, §48): Pipeline edit ──
     // A new draft for a deal; from a proposal template (0027, §62) when `templateId` names one, else the standard document
     // for `industry` (§63; the company's or deal's Industry when not given).
@@ -2117,6 +2242,26 @@ function liveCalendar(syncCalendar) {
   };
 }
 
+// First emails (0029): a never-email entry (an address or a domain, lower case), a domain, and the voice cleaned.
+const DOMAIN_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/;
+function suppressValue(v) {
+  const s = String(v || '').trim().toLowerCase();
+  if (/^[^@\s]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(s)) return s;
+  const d = domainOf(s);
+  return DOMAIN_RE.test(d) ? d : '';
+}
+const lines = (v, n = 20, max = 300) => (Array.isArray(v) ? v : String(v || '').split('\n')).map((x) => String(x).trim()).filter(Boolean).slice(0, n).map((x) => x.slice(0, max));
+function cleanVoice(v) {
+  const text = (x, max) => String(x || '').replace(/\s+/g, ' ').trim().slice(0, max);
+  return {
+    senderName: text(v.senderName, 80), mailboxId: v.mailboxId || '', homeTld: text(v.homeTld, 20).replace(/^\.+/, '').toLowerCase(),
+    clientLine: text(v.clientLine, 600), clientLineOther: text(v.clientLineOther, 600), showLine: text(v.showLine, 300), optOut: text(v.optOut, 300),
+    asks: lines(v.asks), closes: lines(v.closes), signoff: String(v.signoff || '').trim().slice(0, 300),
+    capabilities: Array.isArray(v.capabilities) ? v.capabilities.filter((c) => c && String(c.text || '').trim()).slice(0, 40) : parseCapabilities(v.capabilities),
+    banned: lines(v.banned, 40, 60).map((x) => x.toLowerCase()), hookMonths: Math.min(36, Math.max(1, Number(v.hookMonths) || 18)),
+  };
+}
+
 // Outreach's emails (docs/PHASE2.md §12) are read on demand, not kept in state: they grow by the hundred a day. Both
 // modes answer the same calls; every call resolves (never throws) to { ok, … } or { ok: false, error }.
 //   daily(from, to) → { rows: [{ day, mailbox, sent, replies, bounces, meetings }] }   (src/lib/outreach.js; counts emails)
@@ -2147,6 +2292,9 @@ function demoOutreach(state) {
     gmailBreakdown: async (from, to) => ({ ok: true, rows: gmailBreakdown(threads, from, to) }),
     threads: async (opts = {}) => (opts.mailbox === '' ? { ok: true, rows: [], more: false } : { ok: true, ...filterThreads(threads, rows, opts) }),
     syncGmail: async () => ({ ok: false, error: 'Google works in live mode only.' }),
+    // First emails (0029): why an organisation can't get one, by 0029's rules (blocksFor), and which mailboxes take drafts.
+    check: async (domain, emails = [], draftId = '') => ({ ok: true, blocks: blocksFor(state, { domain, emails, draftId }, { threads }) }),
+    draftMailboxes: async () => ({ ok: true, mailboxes: (state?.mailboxes || []).filter((m) => gmail[m.id]).map((m) => ({ mailbox: m.id, email: gmail[m.id].email, compose: true })) }),
     daily: async (from, to) => ({ ok: true, rows: outreachDaily(rows, from, to) }),
     breakdown: async (from, to) => ({ ok: true, rows: outreachBreakdown(rows, from, to) }),
     emails: async (opts = {}) => ({ ok: true, ...filterEmails(rows, opts) }),
@@ -2180,6 +2328,21 @@ function liveOutreach(syncOutreach, flush, syncGmail) {
   const day = (v) => String(v ?? '').slice(0, 10);
   return {
     live: true,
+    // First emails (0029): rpc outreach_check (Outreach view) → { ok, blocks }; { ok: false, missing } before 0029.
+    check: async (domain, emails = [], draftId = '') => {
+      try {
+        const { data, error } = await supabase.rpc('outreach_check', { p_domain: domain || '', p_emails: emails, p_draft: draftId || null });
+        if (error) return /PGRST202|42883|outreach_check/.test(`${error.code} ${error.message}`) ? { ok: false, missing: true } : failed(error);
+        return { ok: true, blocks: Array.isArray(data) ? data.map((b) => ({ code: b.code, detail: b.detail || '' })) : [] };
+      } catch (e) { return failed(e); }
+    },
+    draftMailboxes: async () => {
+      try {
+        const { data, error } = await supabase.rpc('outreach_draft_mailboxes');
+        if (error) return /PGRST202|42883|outreach_draft_mailboxes/.test(`${error.code} ${error.message}`) ? { ok: false, missing: true } : failed(error);
+        return { ok: true, mailboxes: (data || []).map((m) => ({ mailbox: m.mailbox, email: m.email || '', compose: m.compose === true })) };
+      } catch (e) { return failed(e); }
+    },
     // Gmail (0010): read on demand through 0010's functions (RLS: Outreach view).
     gmailStatus: async () => {
       try {

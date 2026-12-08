@@ -232,6 +232,26 @@ const fixture = () => ({
     { id: 'pt-1', name: 'Housing', title: 'AssetStack for [client]', intro: '', terms: 'Prices in AUD.', items: [{ id: 'li-9', desc: 'Licence', qty: 1, unit: 18 }],
       gst: true, cover: { headline: 'One live record' }, sections: [{ id: 's1', heading: 'Summary' }], createdBy: U1, createdAt: '2026-10-20T00:00:00.000Z' },
   ],
+  // First emails (0029): the voice, drafts newest first, the never-email and same-organisation lists by value.
+  outreachVoice: {
+    senderName: 'Ana', mailboxId: 'mb-1', homeTld: 'au', clientLine: 'We work with water utilities.', clientLineOther: 'We work with ports.',
+    showLine: 'I’d love the chance to show you how that could work for [company].', optOut: 'If this isn’t for you, just say.', asks: ['Worth a short chat?'],
+    closes: ['No rush.'], signoff: 'Cheers,', capabilities: [{ industries: ['water'], text: 'Engineers grade assets from phone photos.' }], banned: ['synergy'],
+    hookMonths: 12,
+  },
+  outreachDrafts: [
+    { id: 'od-2', companyId: 'c-1', companyName: 'Client one', domain: 'example.com', contactIds: ['pc-1'], recipients: [{ name: 'Pat Doe', email: 'pat@example.com', role: 'Asset manager' }],
+      mailboxId: 'mb-1', subject: 'Mains renewal', body: 'Hey Pat,\n\nText.', hook: { kind: 'dated', url: 'https://example.com/news', date: '2026-09' },
+      capability: 'Engineers grade assets from phone photos.', market: 'other', status: 'saved', gmailDraftId: 'r-123', savedAt: '2026-10-23T01:00:00.000Z',
+      sentAt: '', createdBy: U1, createdAt: '2026-10-23T00:00:00.000Z' },
+    { id: 'od-1', companyId: '', companyName: 'Gone', domain: 'gone.example', contactIds: [], recipients: [], mailboxId: '', subject: '', body: '', hook: {},
+      capability: '', market: 'home', status: 'dropped', gmailDraftId: '', savedAt: '', sentAt: '', createdBy: '', createdAt: '2026-10-20T00:00:00.000Z' },
+  ],
+  outreachSuppress: [
+    { id: 'os-1', value: 'no@example.org', reason: 'Asked to stop', until: '', createdBy: U1, createdAt: '2026-10-20T00:00:00.000Z' },
+    { id: 'os-2', value: 'other.example', reason: 'Declined', until: '2027-10-20', createdBy: '', createdAt: '2026-10-21T00:00:00.000Z' },
+  ],
+  outreachAliases: [{ id: 'oa-1', alias: 'mail.example.com', canonical: 'example.com', createdBy: U1, createdAt: '2026-10-20T00:00:00.000Z' }],
   // Automation rules (0021): in their order.
   rules: [
     { id: 'ru-1', name: 'Prep demos', trigger: 'deal_stage', match: 'Demos', sourceBoard: '', boardId: 'b-1', task: 'Prepare demo for {deal}', owner: 'record',
@@ -356,7 +376,8 @@ await check('assemble: order and state fields', () => {
   const back = assemble(flatten(s), { me: U1 });
   assert.deepEqual(Object.keys(back).sort(), ['approvals', 'boards', 'channels', 'clients', 'contacts', 'deals', 'emails', 'lastRead',
     'messages', 'org', 'sequences', 'users', 'moduleAccess', 'routines', 'todos', 'timeEntries', 'payments', 'bankStatements',
-    'expenses', 'subscriptions', 'tools', 'mailboxes', 'outreachNotes', 'outreachSheet', 'calendarEvents', 'crmEntries', 'myList', 'looseContacts', 'inbox', 'rules', 'templates', 'taskOrders', 'listViews', 'proposals', 'proposalTemplates'].sort());
+    'expenses', 'subscriptions', 'tools', 'mailboxes', 'outreachNotes', 'outreachSheet', 'calendarEvents', 'crmEntries', 'myList', 'looseContacts', 'inbox', 'rules', 'templates', 'taskOrders', 'listViews', 'proposals', 'proposalTemplates',
+    'outreachVoice', 'outreachDrafts', 'outreachSuppress', 'outreachAliases'].sort());
   assert.deepEqual(back.proposalTemplates, s.proposalTemplates, 'proposal templates back');
   assert.deepEqual(back.proposals, s.proposals, 'proposals with their documents back');
   assert.deepEqual(back.taskOrders, s.taskOrders, 'task orders back');
@@ -1483,11 +1504,13 @@ await check('sync: loadAll pages every table and normalises rows', async () => {
 // the schema cache") loses that feature, not the workspace.
 const NOT_FOUND = { code: 'PGRST205', message: "Could not find the table 'public.crm_entries' in the schema cache" };
 await check('sync: a table whose migration hasn’t run (TABLES since) is left out — no rows, no realtime, no writes — and the rest loads', async () => {
-  assert.deepEqual(TABLES.filter((t) => t.since).map((t) => [t.name, t.since]), [['crm_entries', '0012_crm_profile.sql'], ['my_list', '0017_my_list.sql'], ['list_views', '0024_crm_more.sql'], ['proposals', '0024_crm_more.sql'], ['proposal_templates', '0027_proposal_docs.sql'], ['inbox_suggestions', '0020_inbox.sql'], ['automation_rules', '0021_rules.sql'], ['task_templates', '0025_task_templates.sql'], ['task_orders', '0026_task_order_moves.sql']]);
+  assert.deepEqual(TABLES.filter((t) => t.since).map((t) => [t.name, t.since]), [['crm_entries', '0012_crm_profile.sql'], ['my_list', '0017_my_list.sql'], ['list_views', '0024_crm_more.sql'], ['proposals', '0024_crm_more.sql'], ['proposal_templates', '0027_proposal_docs.sql'], ['inbox_suggestions', '0020_inbox.sql'], ['automation_rules', '0021_rules.sql'], ['task_templates', '0025_task_templates.sql'], ['task_orders', '0026_task_order_moves.sql'],
+    ['outreach_voice', '0029_outreach_drafts.sql'], ['outreach_drafts', '0029_outreach_drafts.sql'], ['outreach_suppress', '0029_outreach_drafts.sql'],
+    ['outreach_aliases', '0029_outreach_drafts.sql']].sort((a, b) => TABLES.findIndex((t) => t.name === a[0]) - TABLES.findIndex((t) => t.name === b[0])));
   const { sb, sync } = setup({ deals: [{ id: 'd1', name: 'D', value: 0, position: 0 }] });
   sb.failures.push({ table: 'crm_entries', method: 'select', ...NOT_FOUND, sticky: true });
   assert.deepEqual(await sync.probe(), ['crm_entries']);
-  assert.deepEqual(sb.calls.filter((c) => c.columns === 'id').map((c) => [c.table, c.columns, c.range]), [['crm_entries', 'id', [0, 0]], ['my_list', 'id', [0, 0]], ['list_views', 'id', [0, 0]], ['proposals', 'id', [0, 0]], ['proposal_templates', 'id', [0, 0]], ['inbox_suggestions', 'id', [0, 0]], ['automation_rules', 'id', [0, 0]], ['task_templates', 'id', [0, 0]], ['task_orders', 'id', [0, 0]]], 'one small select per since table');
+  assert.deepEqual(sb.calls.filter((c) => c.columns === 'id').map((c) => [c.table, c.columns, c.range]), TABLES.filter((t) => t.since).map((t) => [t.name, 'id', [0, 0]]), 'one small select per since table');
   sync.subscribe(() => {});
   const tables = sb.channels.at(-1).handlers.map((h) => h.filter.table);
   assert.ok(!tables.includes('crm_entries') && tables.includes('deals') && tables.length === TABLES.length - 1, 'left out of realtime');
@@ -1523,9 +1546,10 @@ await check('sync: columns a migration adds to existing tables (0018) are left o
 });
 
 await check('sync: columns only the database sets (serverColumns, 0023) are read into state and never sent', async () => {
-  assert.deepEqual(TABLES.filter((t) => t.serverColumns).map((t) => [t.name, t.serverColumns]), [
-    ['deals', ['created_at', 'stage_at', 'closed_at', 'lost_from']], ['proposals', ['opened_at', 'last_opened_at', 'open_count']],
-  ]);
+  assert.deepEqual(TABLES.filter((t) => t.serverColumns).map((t) => [t.name, t.serverColumns]).sort(), [
+    ['deals', ['created_at', 'stage_at', 'closed_at', 'lost_from']], ['outreach_drafts', ['gmail_draft_id', 'saved_at']],
+    ['proposals', ['opened_at', 'last_opened_at', 'open_count']],
+  ].sort());
   const { sb, sync } = setup({ deals: [{ id: 'd1', name: 'D', value: 0, position: 0, stage: 'Demos', stage_at: '2026-11-01T00:00:00Z', created_at: '2026-10-01T00:00:00Z', closed_at: null, lost_from: '' }] });
   const rows = await sync.loadAll();
   const st = assemble(rows, { me: 'u1' }).deals[0];
@@ -5051,6 +5075,70 @@ await check('deal follow-ups: open deals you own with no activity for two weeks,
   assert.deepEqual(fu.followUps(st, 'u1', '2026-12-07', { snoozes: { d4: '2026-12-07' } }).map((x) => x.deal.id), ['d4', 'd1'], 'a snooze ending today is over');
   assert.equal(fu.snoozeUntil('2026-12-07'), '2026-12-14');
   assert.deepEqual(fu.liveSnoozes({ a: '2026-12-08', b: '2026-12-01', c: 'x' }, '2026-12-07'), { a: '2026-12-08' });
+});
+
+await check('first emails (0029, §66): the agreed order with the fixed lines word for word, the playbook\'s checks, and who can\'t be emailed', async () => {
+  const od = await import('../src/lib/outreachDraft.js');
+  const voice = {
+    senderName: 'Ana', homeTld: 'au', clientLine: 'At AssetStack, we work with councils across Australia.', clientLineOther: 'At AssetStack, we work with ports and utilities worldwide.',
+    showLine: "I'd love the chance to show you how that could work for [company].", optOut: "If this isn't for you, just say and I won't write again.",
+    asks: ['Worth a short chat?', 'Open to a look?'], closes: ['No rush.'], signoff: '', banned: ['synergy'],
+    capabilities: [{ industries: ['water'], text: 'Engineers grade assets from phone photos.' }, { industries: [], text: 'One live record per asset.' }],
+  };
+  const recipients = [{ name: 'Brett Smith', email: 'brett@riverbend.example' }, { name: 'Mitch Jones', email: 'mitch@riverbend.example' }];
+  const parts = { opener: 'Riverbend Water secured $18.7m from the state water fund last month for main replacement works.', question: 'I was wondering how your team will record the condition of the mains you open up as that work goes ahead.', capability: 'Engineers grade assets from phone photos, and those grades flow straight into the renewal forecast.' };
+  const body = od.assembleBody({ recipients, company: 'Riverbend Water', parts, voice, home: false, n: 0 });
+  assert.equal(body, [
+    'Hey Brett and Mitch,',
+    `${parts.opener} ${parts.question}`,
+    `${voice.clientLineOther} I'd love the chance to show you how that could work for Riverbend Water.`,
+    parts.capability,
+    voice.optOut,
+    'Worth a short chat?',
+  ].join('\n\n'));
+  const home = od.assembleBody({ recipients: recipients.slice(0, 1), company: 'Riverbend Water', parts, voice: { ...voice, signoff: 'Cheers,\nAna' }, home: true, n: 1 });
+  assert.ok(home.startsWith('Hey Brett,') && home.includes(voice.clientLine) && !home.includes(voice.optOut) && home.includes('Open to a look?\n\nNo rush.\n\nCheers,\nAna'), home);
+  // The checks.
+  const ok = od.lintDraft({ subject: 'Mains renewal funding', body, recipients }, voice);
+  assert.deepEqual(ok.problems, []);
+  assert.ok(od.bodyWords(body, voice) > 60);
+  const bad = od.lintDraft({ subject: 'Quick question (mains) for you all here!', body: `${body.replace(voice.optOut, '')} — see https://x.example [link] PLACEHOLDER synergy`, recipients: [...recipients, recipients[0]] }, voice);
+  assert.deepEqual(bad.problems.sort(), ['Brackets in the subject', 'Has a dash: write it without one', 'Has a link', 'Has a placeholder', 'Has an exclamation mark', 'Has square brackets',
+    'More than two recipients', 'Subject is 7 words: keep it 2 to 6', 'The opt-out line is missing', 'Uses “quick question”', 'Uses “synergy”'].sort());
+  assert.deepEqual(od.lintDraft({ subject: 'Mains', body: body.replace(voice.clientLineOther, 'We work with ports.'), recipients }, voice).problems,
+    ['Subject is 1 word: keep it 2 to 6', 'The client line isn’t word for word']);
+  assert.ok(od.lintDraft({ subject: 'Mains renewal', body, recipients }, voice, { others: [body] }).warnings.includes('Another draft opens the same way'));
+  assert.ok(od.lintDraft({ subject: 'a - b', body: 'x', recipients }, voice).problems.includes('Has a dash: write it without one'), 'a spaced hyphen is a dash');
+  // Domains, markets and capabilities.
+  assert.equal(od.domainOf('https://www.Riverbend.example.com.au/news?x'), 'riverbend.example.com.au');
+  assert.equal(od.domainOf('Pat@Mail.Example.org'), 'mail.example.org');
+  assert.equal(od.isHome('council.example.gov.au', voice), true);
+  assert.equal(od.isHome('riverbend.example', voice), false);
+  assert.deepEqual(od.capabilitiesFor(voice, 'Water utility'), ['Engineers grade assets from phone photos.', 'One live record per asset.']);
+  assert.deepEqual(od.capabilitiesFor(voice, 'Ports'), ['One live record per asset.']);
+  assert.deepEqual(od.parseCapabilities(od.capabilitiesText(voice.capabilities)), voice.capabilities);
+  // Who can't be emailed: the demo's copy of outreach_check().
+  const st = {
+    clients: [{ id: 'c1', lifecycle: 'customer', domain: 'www.customer.example' }, { id: 'c2', lifecycle: 'lead', domain: 'lead.example' }],
+    outreachSuppress: [{ value: 'no@lead.example', reason: 'Asked', until: '' }, { value: 'paused.example', reason: '', until: '2026-12-01' }],
+    outreachAliases: [{ alias: 'mail.lead.example', canonical: 'lead.example' }],
+    outreachDrafts: [{ id: 'd1', domain: 'drafted.example', status: 'saved' }, { id: 'd2', domain: 'dropped.example', status: 'dropped' }],
+  };
+  const threads = [{ prospectEmail: 'a@sub.warm.example', firstAt: '2026-10-01T00:00:00Z', replyAt: '2026-10-05T00:00:00Z' }, { prospectEmail: 'b@sent.example', firstAt: '2026-09-01T00:00:00Z', replyAt: '' }];
+  const codes = (x) => od.blocksFor(st, x, { threads, on: '2026-12-08' }).map((b) => b.code);
+  assert.deepEqual(codes({ domain: 'fresh.example', emails: ['a@fresh.example'] }), []);
+  assert.deepEqual(codes({ domain: 'customer.example' }), ['customer']);
+  assert.deepEqual(codes({ domain: 'lead.example', emails: ['no@lead.example'] }), ['suppressed']);
+  assert.deepEqual(codes({ domain: 'mail.lead.example', emails: ['no@lead.example'] }), ['suppressed'], 'an alias is the same organisation');
+  assert.deepEqual(codes({ domain: 'paused.example' }), [], 'a suppression past its date has ended');
+  assert.deepEqual(codes({ domain: 'warm.example' }), ['warm'], 'a reply from a subdomain makes the organisation warm');
+  assert.deepEqual(od.blocksFor(st, { domain: 'sent.example' }, { threads }).map((b) => [b.code, b.detail]), [['contacted', '2026-09-01']]);
+  assert.deepEqual(codes({ domain: 'drafted.example' }), ['drafted']);
+  assert.deepEqual(codes({ domain: 'drafted.example', draftId: 'd1' }), [], 'not its own draft');
+  assert.deepEqual(codes({ domain: 'dropped.example' }), []);
+  assert.deepEqual(codes({ domain: '', emails: ['someone@gmail.com'] }), [], 'free mail never stands for an organisation');
+  assert.equal(od.blockText({ code: 'contacted', detail: '2026-09-01' }), 'Already emailed 2026-09-01');
+  assert.equal(od.blockText({ code: 'drafted', detail: 'saved' }), 'Already has a first email (in Gmail)');
 });
 
 await check('proposal tracking (§64): proposals waiting on an answer 5+ days are their deal owner\'s (admins: unowned; no deal: the maker), opens are news for two weeks; bell and brief', async () => {

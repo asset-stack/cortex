@@ -914,10 +914,34 @@ function crmMoreDemo(data) {
   }
 }
 
+// 0029 (§66) in the demo: sample wording (never a real client's: the live wording is typed into Settings), Josh's
+// mailbox for drafts, and empty lists.
+function firstEmailsDemo(data) {
+  data.outreachDrafts ??= [];
+  data.outreachSuppress ??= [];
+  data.outreachAliases ??= [];
+  if (data.outreachVoice) return;
+  const josh = (data.mailboxes || []).find((m) => /josh/i.test(m.name)) || (data.mailboxes || [])[0];
+  data.outreachVoice = {
+    senderName: 'Josh', mailboxId: josh?.id || '', homeTld: 'au',
+    clientLine: 'At AssetStack, we provide the intelligence layer behind asset owners across water, transport and local government.',
+    clientLineOther: 'At AssetStack, we provide the intelligence layer behind asset owners across water, ports and mining.',
+    showLine: 'I\'d love the chance to show you how that could work for [company].',
+    optOut: 'If this isn\'t for you, just say and I won\'t write again.',
+    asks: ['Worth a short chat?', 'Open to a quick look?'], closes: ['No rush at all.'], signoff: '',
+    capabilities: [
+      { industries: ['water', 'utilities'], text: 'Engineers grade assets from phone photos, and those grades flow straight into the renewal forecast.' },
+      { industries: [], text: 'Every asset gets one live record, with its condition, work history and photos in one place.' },
+    ],
+    banned: [], hookMonths: 18,
+  };
+}
+
 // §52 in the demo, once: tags on a few tasks across departments ("Video" on Marketing, Projects and Clients tasks).
 function tagsDemo(data) {
   data.taskOrders ??= []; // 0026 (§55): personal task orders, none to start
   data.proposalTemplates ??= []; // 0027 (§62): proposal templates, none to start
+  firstEmailsDemo(data);
   if (data.tagsSeeded) return;
   data.tagsSeeded = true;
   const want = {

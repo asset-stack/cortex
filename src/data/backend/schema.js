@@ -148,6 +148,17 @@ const COLUMNS = {
     items: 'json', gst: 'bool', created_by: 'fk', sent_at: 'ts', decided_at: 'ts', created_at: 'ts', cover: 'json', sections: 'json',
     opened_at: 'ts', last_opened_at: 'ts', open_count: 'int',
   },
+  // First emails (0029, §66): the voice (one row, the SuperAdmin writes), drafts, never-email and same-organisation lists.
+  outreach_voice: {
+    id: 'int', sender_name: t, mailbox_id: 'fk', home_tld: t, client_line: t, client_line_other: t, show_line: t, opt_out: t, asks: 'texts',
+    closes: 'texts', signoff: t, capabilities: 'json', banned: 'texts', hook_months: 'int',
+  },
+  outreach_drafts: {
+    id: 'id', company_id: 'fk', company_name: t, domain: t, contact_ids: 'uuids', recipients: 'json', mailbox_id: 'fk', subject: t, body: t,
+    hook: 'json', capability: t, market: t, status: t, gmail_draft_id: t, saved_at: 'ts', sent_at: 'ts', created_by: 'fk', created_at: 'ts',
+  },
+  outreach_suppress: { id: 'id', value: t, reason: t, until: 'date', created_by: 'fk', created_at: 'ts' },
+  outreach_aliases: { id: 'id', alias: t, canonical: t, created_by: 'fk', created_at: 'ts' },
   // Proposal templates (0027, §62): Pipeline view reads, edit writes.
   proposal_templates: {
     id: 'id', name: t, title: t, intro: t, terms: t, items: 'json', gst: 'bool', cover: 'json', sections: 'json', created_by: 'fk', created_at: 'ts',
@@ -273,6 +284,14 @@ export const TABLES = [
   { name: 'calendar_events', key: byId, setNull: { created_by: 'profiles' } },
   { name: 'outreach_settings', key: byId, update: true },
   { name: 'outreach_mailboxes', key: byId, setNull: { owner_id: 'profiles' } },
+  // First emails (0029, §66). In Gmail (gmail_draft_id, saved_at) is the google function's (outreach_draft_saved).
+  { name: 'outreach_voice', key: byId, update: true, since: '0029_outreach_drafts.sql', setNull: { mailbox_id: 'outreach_mailboxes' } },
+  {
+    name: 'outreach_drafts', key: byId, since: '0029_outreach_drafts.sql', setNull: { company_id: 'clients', mailbox_id: 'outreach_mailboxes' },
+    serverColumns: ['gmail_draft_id', 'saved_at'], serverSince: '0029_outreach_drafts.sql',
+  },
+  { name: 'outreach_suppress', key: byId, since: '0029_outreach_drafts.sql' },
+  { name: 'outreach_aliases', key: byId, since: '0029_outreach_drafts.sql' },
   // After mailboxes; a mailbox's notes go with it (on delete cascade), all-mailbox notes have none.
   { name: 'outreach_notes', key: byId, setNull: { author_id: 'profiles' } },
 ];
@@ -494,6 +513,28 @@ export function flatten(state) {
     cover: x.cover && typeof x.cover === 'object' && !Array.isArray(x.cover) ? x.cover : {}, sections: Array.isArray(x.sections) ? x.sections : [],
     opened_at: x.openedAt || null, last_opened_at: x.lastOpenedAt || null, open_count: x.openCount || 0,
   }));
+  const voice = state.outreachVoice;
+  if (voice && typeof voice === 'object') {
+    put('outreach_voice', {
+      id: 1, sender_name: voice.senderName || '', mailbox_id: voice.mailboxId || null, home_tld: voice.homeTld || '', client_line: voice.clientLine || '',
+      client_line_other: voice.clientLineOther || '', show_line: voice.showLine || '', opt_out: voice.optOut || '', asks: voice.asks || [],
+      closes: voice.closes || [], signoff: voice.signoff || '', capabilities: voice.capabilities || [], banned: voice.banned || [],
+      hook_months: voice.hookMonths || 18,
+    });
+  }
+  (state.outreachDrafts || []).forEach((x) => put('outreach_drafts', {
+    id: x.id, company_id: x.companyId || null, company_name: x.companyName || '', domain: x.domain || '', contact_ids: x.contactIds || [],
+    recipients: x.recipients || [], mailbox_id: x.mailboxId || null, subject: x.subject || '', body: x.body || '',
+    hook: x.hook && typeof x.hook === 'object' && !Array.isArray(x.hook) ? x.hook : {}, capability: x.capability || '', market: x.market || 'other',
+    status: x.status || 'draft', gmail_draft_id: x.gmailDraftId || '', saved_at: x.savedAt || null, sent_at: x.sentAt || null,
+    created_by: x.createdBy || null, created_at: x.createdAt || null,
+  }));
+  (state.outreachSuppress || []).forEach((x) => put('outreach_suppress', {
+    id: x.id, value: x.value, reason: x.reason || '', until: x.until || null, created_by: x.createdBy || null, created_at: x.createdAt || null,
+  }));
+  (state.outreachAliases || []).forEach((x) => put('outreach_aliases', {
+    id: x.id, alias: x.alias, canonical: x.canonical, created_by: x.createdBy || null, created_at: x.createdAt || null,
+  }));
   (state.proposalTemplates || []).forEach((x) => put('proposal_templates', {
     id: x.id, name: x.name, title: x.title, intro: x.intro, terms: x.terms, items: x.items || [], gst: x.gst !== false,
     cover: x.cover && typeof x.cover === 'object' && !Array.isArray(x.cover) ? x.cover : {}, sections: Array.isArray(x.sections) ? x.sections : [],
@@ -537,6 +578,14 @@ const kids = (m, parentId, sort) => (m.get(parentId) || []).sort(sort);
 
 // Rows (Maps from flatten/loadAll, or arrays) → every state field except version / mode / me.
 // Children whose parent row is missing are left out until it arrives.
+// The outreach voice row → state.outreachVoice (0029).
+const voiceOf = (x) => ({
+  senderName: x.sender_name ?? '', mailboxId: x.mailbox_id ?? '', homeTld: x.home_tld ?? '', clientLine: x.client_line ?? '',
+  clientLineOther: x.client_line_other ?? '', showLine: x.show_line ?? '', optOut: x.opt_out ?? '', asks: [...(x.asks || [])],
+  closes: [...(x.closes || [])], signoff: x.signoff ?? '', capabilities: Array.isArray(x.capabilities) ? x.capabilities : [],
+  banned: [...(x.banned || [])], hookMonths: Number(x.hook_months) || 18,
+});
+
 export function assemble(rowsByTable, { me } = {}) {
   const all = (table) => [...(rowsByTable[table]?.values() ?? [])];
 
@@ -717,6 +766,20 @@ export function assemble(rowsByTable, { me } = {}) {
       decidedAt: x.decided_at ?? '', createdAt: x.created_at ?? '',
       openedAt: x.opened_at ?? '', lastOpenedAt: x.last_opened_at ?? '', openCount: Number(x.open_count) || 0,
       cover: x.cover && typeof x.cover === 'object' && !Array.isArray(x.cover) ? x.cover : {}, sections: Array.isArray(x.sections) ? x.sections : [],
+    })),
+    ...(all('outreach_voice')[0] ? { outreachVoice: voiceOf(all('outreach_voice')[0]) } : {}),
+    outreachDrafts: all('outreach_drafts').sort((a, b) => cmp(b.created_at || '', a.created_at || '') || cmp(a.id, b.id)).map((x) => ({
+      id: x.id, companyId: x.company_id ?? '', companyName: x.company_name ?? '', domain: x.domain ?? '', contactIds: [...(x.contact_ids || [])],
+      recipients: Array.isArray(x.recipients) ? x.recipients : [], mailboxId: x.mailbox_id ?? '', subject: x.subject ?? '', body: x.body ?? '',
+      hook: x.hook && typeof x.hook === 'object' && !Array.isArray(x.hook) ? x.hook : {}, capability: x.capability ?? '', market: x.market || 'other',
+      status: x.status || 'draft', gmailDraftId: x.gmail_draft_id ?? '', savedAt: x.saved_at ?? '', sentAt: x.sent_at ?? '',
+      createdBy: x.created_by ?? '', createdAt: x.created_at ?? '',
+    })),
+    outreachSuppress: all('outreach_suppress').sort((a, b) => cmp(a.value, b.value)).map((x) => ({
+      id: x.id, value: x.value, reason: x.reason ?? '', until: x.until ?? '', createdBy: x.created_by ?? '', createdAt: x.created_at ?? '',
+    })),
+    outreachAliases: all('outreach_aliases').sort((a, b) => cmp(a.alias, b.alias)).map((x) => ({
+      id: x.id, alias: x.alias, canonical: x.canonical, createdBy: x.created_by ?? '', createdAt: x.created_at ?? '',
     })),
     proposalTemplates: all('proposal_templates').sort((a, b) => cmp(a.name || '', b.name || '') || cmp(a.id, b.id)).map((x) => ({
       id: x.id, name: x.name ?? '', title: x.title ?? '', intro: x.intro ?? '', terms: x.terms ?? '', items: Array.isArray(x.items) ? x.items : [],

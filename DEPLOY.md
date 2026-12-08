@@ -145,6 +145,17 @@ proposals without the tracking image and nothing shows as opened), then redeploy
 route; paste `supabase/functions/google/index.ts` as before, JWT verification still off). Check with
 `select to_regprocedure('public.proposal_opened(uuid)');` (named) or the `done` row.
 
+**First emails into Gmail drafts** (`docs/PHASE2.md` §66): run `0029_outreach_drafts.sql` (any time; until then First emails
+stays hidden). Then:
+1. In Google Cloud (the OAuth consent screen of Cortex's Google client), add the scope
+   `https://www.googleapis.com/auth/gmail.compose` next to `gmail.readonly`.
+2. Redeploy the `google` function (paste `supabase/functions/google/index.ts`; JWT verification still off). `KIMI_API_KEY`
+   must be set (Kimi's search and page fetch are billed per call).
+3. In Settings → Outreach, click **Reconnect Gmail** on the drafts mailbox (and any other you'll draft from) and allow
+   drafts. Choose the **Drafts mailbox** and fill in the wording under **First emails** (the SuperAdmin; real client lines
+   are typed here, never committed).
+4. Check with `select to_regclass('public.outreach_drafts');` (named) or the `done` row.
+
 Once 0018 has run, the SuperAdmin's Cortex links every existing deal to its company and outreach contact by
 itself. `0019_crm_backfill.sql` is optional: it does the same in SQL and adds the trigger that gives Closed won on a
 prospect its contract to-do (`docs/PHASE2.md` §31). Check it with

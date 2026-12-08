@@ -9,6 +9,7 @@ import { ago } from '@/lib/format';
 import { hashParam } from '@/lib/router';
 import { cn } from '@/lib/cn';
 import { Switch } from './controls';
+import FirstEmailSettings from './FirstEmailSettings';
 
 // Back from Google after Connect Gmail (#/settings?tab=outreach&gmail=…&mailbox=…), shown on that mailbox's row.
 const GMAIL_RESULTS = {
@@ -34,7 +35,7 @@ const ADDRESS_DOMAIN = '@assetstackai.com'; // the mailboxes Cortex's Google cli
  * A mailbox's Gmail (0010): Connect Gmail (an admin signs in as the mailbox; Cortex then reads its cold emails and the
  * answers to them, headers only), then whether it's read and when it last synced, Reconnect, Disconnect.
  */
-function MailboxGmail({ mailbox: m, gmail, live, note, onChanged }) {
+function MailboxGmail({ mailbox: m, gmail, drafts, live, note, onChanged }) {
   const { actions } = useStore();
   const [confirm, setConfirm] = useState(''); // '' | 'connect' | 'disconnect'
   const [busy, setBusy] = useState(false);
@@ -73,7 +74,8 @@ function MailboxGmail({ mailbox: m, gmail, live, note, onChanged }) {
     <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 pl-[18px] text-[12.5px]">
       <Mail className="h-3.5 w-3.5 shrink-0 dimmer" aria-hidden="true" />
       {line && <span className={cn('min-w-0 break-words', warn ? 'text-amber-200' : 'dim')}>{line}</span>}
-      {live && (!gmail?.connected || gmail.reconnect || gmail.error) && (
+      {gmail?.connected && drafts && !drafts.compose && <span className="text-amber-200">Reconnect to allow first-email drafts</span>}
+      {live && (!gmail?.connected || gmail.reconnect || gmail.error || (drafts && !drafts.compose)) && (
         <button type="button" onClick={() => setConfirm('connect')} disabled={busy || !address} title={address ? `Sign in as ${address}` : undefined}
           className={cn(BUTTON, gmail?.connected ? 'chip' : 'btn-primary')}>
           {busy && confirm !== 'disconnect' && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
@@ -85,7 +87,7 @@ function MailboxGmail({ mailbox: m, gmail, live, note, onChanged }) {
       )}
       {message && <span role="status" className={cn('basis-full', message.ok ? 'text-emerald-200' : 'text-amber-200')}>{message.text}</span>}
       <ConfirmModal open={confirm === 'connect'} onClose={() => setConfirm('')} onConfirm={connect} action="Connect" title={`Connect Gmail for ${name}?`}>
-        Sign in as {address}. Cortex reads its sent emails and the answers to them, to count cold emails, replies and bounces. It keeps who, when and the subject, never the message text.
+        Sign in as {address}. Cortex reads its sent emails and the answers to them, to count cold emails, replies and bounces. It keeps who, when and the subject, never the message text. It can also save first emails into its Drafts; it never sends.
       </ConfirmModal>
       <ConfirmModal open={confirm === 'disconnect'} onClose={() => setConfirm('')} onConfirm={disconnect} action="Disconnect" title={`Disconnect Gmail for ${name}?`}>
         Its Gmail numbers go too; Outreach counts it from the sheet again.
@@ -179,7 +181,7 @@ function OwnerSelect({ value, onChange, label, className }) {
   );
 }
 
-function MailboxRow({ mailbox: m, index, count, mailboxes, gmail, live, note, onGmailChanged }) {
+function MailboxRow({ mailbox: m, index, count, mailboxes, gmail, drafts, live, note, onGmailChanged }) {
   const { actions } = useStore();
   const [confirm, setConfirm] = useState(false);
   const name = m.name || 'Mailbox';
@@ -204,7 +206,7 @@ function MailboxRow({ mailbox: m, index, count, mailboxes, gmail, live, note, on
           <Switch checked={active} label={`${name} active`} onChange={(on) => actions.updateMailbox(m.id, { active: on })} />
         </span>
       </div>
-      <MailboxGmail mailbox={m} gmail={gmail} live={live} note={note} onChanged={onGmailChanged} />
+      <MailboxGmail mailbox={m} gmail={gmail} drafts={drafts} live={live} note={note} onChanged={onGmailChanged} />
       <ConfirmModal open={confirm} onClose={() => setConfirm(false)} onConfirm={() => actions.removeMailbox(m.id)} title={`Delete ${name}?`}>
         Its notes and its Gmail numbers go too; its sheet emails stay, as Unassigned.
       </ConfirmModal>
@@ -257,9 +259,12 @@ export default function Outreach() {
   const [back, setBack] = useState(gmailReturn);
   const api = useRef(outreach);
   api.current = outreach;
+  const [boxes, setBoxes] = useState(null); // which connections can take drafts (0029)
   const loadGmail = useCallback(async () => {
     const res = await api.current.gmailStatus();
     setGmail(res?.ok ? res.mailboxes : []);
+    const d = await api.current.draftMailboxes?.();
+    setBoxes(d?.ok ? d.mailboxes : null);
   }, []);
   useEffect(() => { loadGmail(); }, [loadGmail, state.mailboxes]);
   // Drop gmail / reason / mailbox so a reload doesn't repeat it (replaceState fires no hashchange). A connect starts
@@ -282,11 +287,13 @@ export default function Outreach() {
         <ul>
           {mailboxes.map((m, i) => (
             <MailboxRow key={m.id} mailbox={m} index={i} count={mailboxes.length} mailboxes={mailboxes} live={outreach.live}
-              gmail={gmail.find((g) => g.mailbox === m.id)} note={back?.mailbox === m.id ? back : null} onGmailChanged={gmailChanged} />
+              gmail={gmail.find((g) => g.mailbox === m.id)} drafts={boxes?.find((b) => b.mailbox === m.id)} note={back?.mailbox === m.id ? back : null}
+              onGmailChanged={gmailChanged} />
           ))}
         </ul>
         <AddMailbox />
       </section>
+      <FirstEmailSettings boxes={boxes} />
     </div>
   );
 }

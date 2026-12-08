@@ -2,7 +2,7 @@
 // Prospects (leads, opportunities) and customers in one list; a customer's invoices, billing, contract, usage and access
 // are tabs of its record.
 import { useMemo, useState } from 'react';
-import { Briefcase, Globe, Phone, StickyNote, Trash2, UserPlus } from 'lucide-react';
+import { Briefcase, Globe, Mail, Phone, StickyNote, Trash2, UserPlus } from 'lucide-react';
 import { useStore, useUsers } from '@/data/store';
 import { LEADS, dealStage, leadOf } from '@/data/boards';
 import { ConfirmModal, Modal, PageHeader } from '@/components/ui';
@@ -13,6 +13,7 @@ import {
 } from '@/components/crm/Record';
 import { Links, NextSteps, Timeline } from '@/components/crm/Profile';
 import { CompanyProposals } from '@/components/crm/Proposals';
+import { WriteFirstEmail } from '@/components/outreach/FirstEmails';
 import LeadIcon from '@/components/LeadIcon';
 import { CLIENT_SECTIONS, ClientSection } from '@/pages/clients/ClientsTab';
 import {
@@ -177,9 +178,10 @@ function Duplicates({ groups, onClose }) {
 }
 
 function CompanyRecord({ id }) {
-  const { state, actions } = useStore();
+  const { state, actions, missing } = useStore();
   const access = useAccess();
   const company = findCompany(state, id);
+  const [writing, setWriting] = useState(false); // First email (0029, §66)
   const [tab, setTab] = useState('overview');
   const [picking, setPicking] = useState(''); // 'contact' | 'deal'
   const [making, setMaking] = useState(''); // 'contact' | 'deal'
@@ -215,8 +217,10 @@ function CompanyRecord({ id }) {
             {company.phone && <QuickAction icon={Phone} label="Call" href={`tel:${company.phone.replace(/\s/g, '')}`} />}
             {editable && <QuickAction icon={UserPlus} label="Contact" onClick={() => setMaking('contact')} />}
             {canDeal && <QuickAction icon={Briefcase} label="Deal" onClick={() => setMaking('deal')} />}
+            {!customer && access.canEdit('outreach') && !missing.includes('outreach_drafts') && <QuickAction icon={Mail} label="Email" onClick={() => setWriting(true)} />}
           </>
         )} />
+      {writing && <WriteFirstEmail company={company} open onClose={() => setWriting(false)} />}
       <Panel title="About this company">
         <Property label="Company name" value={company.name} onSave={save('name')} readOnly={!editable} />
         <Property label="Company domain" value={company.domain} onSave={save('domain')} readOnly={!editable}

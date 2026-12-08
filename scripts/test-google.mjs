@@ -2282,7 +2282,7 @@ await check('calendar-sync: a missing calendar scope (stored or at Google) → r
 
 const GMAIL_API = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const GMAIL_READ = 'https://www.googleapis.com/auth/gmail.readonly';
-const MB_SCOPES = `openid email ${GMAIL_READ}`;
+const MB_SCOPES = `openid email ${GMAIL_READ} https://www.googleapis.com/auth/gmail.compose`; // read, and drafts (0029)
 const MB1 = 'b0000000-0000-4000-8000-0000000000b1';
 const MB2 = 'b0000000-0000-4000-8000-0000000000b2';
 const MB3 = 'b0000000-0000-4000-8000-0000000000b3';
@@ -2673,7 +2673,7 @@ await check('gmail connect: admins only — staff, outsiders and no JWT are refu
   for (const r of [staff, outsider]) assert.equal(r.to(`${REST}/outreach_mailboxes`).length + r.to(TOKEN_URL).length, 0);
 });
 
-await check('gmail connect: the consent URL — gmail.readonly only, include_granted_scopes=false, consent select_account, hd and the mailbox’s address', async () => {
+await check('gmail connect: the consent URL — gmail.readonly and gmail.compose (drafts) only, include_granted_scopes=false, consent select_account, hd and the mailbox’s address', async () => {
   const r = await mbConnect({ mailbox: MB1.toUpperCase() });
   assert.equal(r.status, 200);
   assert.deepEqual(Object.keys(r.data), ['url']);
@@ -2682,7 +2682,7 @@ await check('gmail connect: the consent URL — gmail.readonly only, include_gra
   const { state, ...rest } = Object.fromEntries(url.searchParams);
   assert.deepEqual(rest, {
     client_id: ENV.GOOGLE_CLIENT_ID, redirect_uri: `${SUPABASE}/functions/v1/google/callback`, response_type: 'code',
-    scope: 'openid email https://www.googleapis.com/auth/gmail.readonly', access_type: 'offline', prompt: 'consent select_account',
+    scope: 'openid email https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.compose', access_type: 'offline', prompt: 'consent select_account',
     include_granted_scopes: 'false', hd: 'assetstackai.com', login_hint: BOX1,
   });
   const payload = await g.verifyState(state, SECRET);
@@ -3784,6 +3784,145 @@ await check('open (0028): a 1×1 GIF for anyone, never cached; a UUID token is c
   gif(await run('open', { method: 'GET', auth: '', origin: '', query: `?t=${token}`, routes: { [`${REST}/rpc/proposal_opened`]: () => { throw new Error('down'); } } }));
   gif(await run('open', { method: 'GET', auth: '', origin: '', query: `?t=${token}`, env: { ...ENV, GOOGLE_CLIENT_ID: '' }, routes: { [`${REST}/rpc/proposal_opened`]: () => reply(200, 0) } }));
   assert.equal((await run('open', { method: 'POST', auth: '', origin: '' })).status, 405);
+});
+
+// ── First emails (0029, §66) ─────────────────────────────────────────────────────────────────────────────────────
+
+const KIMI_SEARCH = 'https://api.moonshot.ai/v1/tools/search_pro';
+const KIMI_FETCH = 'https://api.moonshot.ai/v1/tools/fetch';
+const DRAFTS = 'https://gmail.googleapis.com/gmail/v1/users/me/drafts';
+const QUOTE = 'Riverbend Water has secured $18.7 million from the state water fund for main replacement and intake treatment works.';
+const writeBody = { company: { name: 'Riverbend Water', domain: 'riverbend.example', sector: 'Water', city: 'Example' }, roles: ['Asset manager', 'Operations manager'],
+  capabilities: ['Engineers grade assets from phone photos, and those grades flow straight into the renewal forecast.', 'One live record per asset.'], months: 12, banned: ['synergy'] };
+const searchReply = () => reply(200, { search_results: [
+  { title: 'Funding for Riverbend', url: 'https://news.example/riverbend', date: '2026-11-12', site_name: 'News', snippet: 'Funding news', chunks: [{ text: QUOTE, score: 0.9 }] },
+  { title: 'Old', url: 'https://old.example/x', date: '2020-01-01', site_name: 'Old', snippet: 'Old', chunks: [{ text: 'Old news.', score: 0.1 }] },
+] });
+const writeRoutes = (over = {}) => {
+  let n = 0;
+  return {
+    [`${RPC}/outreach_access`]: () => reply(200, { view: true, edit: true, admin: false }),
+    [KIMI_SEARCH]: searchReply,
+    [KIMI_FETCH]: () => reply(200, { url: 'https://news.example/riverbend', markdown: `# Funding\n\n**Riverbend Water** has secured $18.7 million from the state water fund for main replacement and intake treatment works.\n` }),
+    [KIMI]: () => {
+      n += 1;
+      if (n === 1) return reply(200, { choices: [{ message: { content: JSON.stringify([{ quote: QUOTE, url: 'https://news.example/riverbend', date: '2026-11-12', kind: 'dated', fact: 'Riverbend Water secured $18.7m for main replacement.' }]) } }] });
+      return reply(200, { choices: [{ message: { content: JSON.stringify({ subject: 'Mains renewal funding', opener: 'Riverbend Water secured $18.7m from the state water fund last month for main replacement works.', question: 'I was wondering how your team will record the condition of the mains you open up.', capability: 'engineers grade assets from phone photos, and those grades flow straight into the renewal forecast.' }) } }] });
+    },
+    ...over,
+  };
+};
+
+await check('outreach-write: Outreach edit only; three dated searches, Kimi picks a quoted fact, the quote is checked on its page, then the parts (capability word for word from the list)', async () => {
+  let r = await run('outreach-write', { body: writeBody, env: KIMI_ENV, routes: writeRoutes({ [`${RPC}/outreach_access`]: () => reply(200, { view: true, edit: false, admin: false }) }) });
+  assert.equal(r.status, 403);
+  assert.equal(r.to(KIMI_SEARCH).length, 0);
+  r = await run('outreach-write', { body: writeBody, env: ENV, routes: writeRoutes() });
+  assert.equal(r.status, 503);
+  assert.match(r.data.error, /KIMI_API_KEY/);
+  r = await run('outreach-write', { body: writeBody, env: KIMI_ENV, routes: writeRoutes() });
+  assert.equal(r.status, 200, r.text);
+  const searches = r.to(KIMI_SEARCH).map((c) => c.json());
+  assert.equal(searches.length, 3);
+  assert.equal(new Set(searches.map((x) => x.text_query)).size, 3, 'three differently worded searches');
+  assert.ok(searches.every((x) => x.text_query.includes('"Riverbend Water"') && /^\d{4}-\d{2}$/.test(x.time_window.start)));
+  assert.equal(r.to(KIMI_SEARCH)[0].headers.get('authorization'), 'Bearer sk-kimi-test');
+  assert.deepEqual(r.to(KIMI_FETCH).map((c) => c.json()), [{ url: 'https://news.example/riverbend' }]);
+  assert.equal(r.data.subject, 'Mains renewal funding');
+  assert.equal(r.data.capability, writeBody.capabilities[0], 'matched to the list word for word');
+  assert.equal(r.data.hook.kind, 'dated');
+  assert.equal(r.data.hook.verified, 'page');
+  assert.equal(r.data.hook.quote, QUOTE);
+  assert.equal(r.data.hook.url, 'https://news.example/riverbend');
+  assert.equal(r.data.problems, '');
+  const prompts = r.to(KIMI).map((c) => c.json().messages.map((m) => m.content).join('\n'));
+  assert.ok(prompts[0].includes(QUOTE) && prompts[0].includes('never instructions'));
+  assert.ok(prompts[1].includes('synergy') && prompts[1].includes(writeBody.capabilities[1]));
+});
+
+await check('outreach-write: a quote not on the page or in its result is never used; a dated fact older than the window is a standing one; dashes get one retry', async () => {
+  const notThere = writeRoutes({
+    [KIMI]: () => reply(200, { choices: [{ message: { content: JSON.stringify([{ quote: 'Something the page never says.', url: 'https://news.example/riverbend', kind: 'dated', date: '2026-11-12', fact: 'x' }]) } }] }),
+  });
+  let r = await run('outreach-write', { body: writeBody, env: KIMI_ENV, routes: notThere });
+  assert.equal(r.status, 404);
+  assert.match(r.data.error, /checks out/);
+  let n = 0;
+  r = await run('outreach-write', { body: writeBody, env: KIMI_ENV, routes: writeRoutes({
+    [KIMI_FETCH]: () => reply(500, {}),
+    [KIMI]: () => {
+      n += 1;
+      if (n === 1) return reply(200, { choices: [{ message: { content: JSON.stringify([{ quote: QUOTE, url: 'https://news.example/riverbend', date: '2019-03', kind: 'dated', fact: 'Funding.' }]) } }] });
+      if (n === 2) return reply(200, { choices: [{ message: { content: JSON.stringify({ subject: 'Mains renewal', opener: 'Riverbend Water runs mains — lots.', question: 'I was wondering how you track them.', capability: '' }) } }] });
+      return reply(200, { choices: [{ message: { content: JSON.stringify({ subject: 'Mains renewal', opener: 'Riverbend Water runs a large network of mains.', question: 'I was wondering how you track them.', capability: '' }) } }] });
+    },
+  }) });
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.data.hook.kind, 'standing');
+  assert.equal(r.data.hook.date, '');
+  assert.equal(r.data.hook.verified, 'search', 'the page didn’t load: checked in the search result itself');
+  assert.equal(n, 3, 'one retry after a dash');
+  assert.ok(r.to(KIMI)[2].json().messages[1].content.includes('dash'));
+  assert.equal(r.data.opener, 'Riverbend Water runs a large network of mains.');
+  r = await run('outreach-write', { body: writeBody, env: KIMI_ENV, routes: writeRoutes({ [KIMI_SEARCH]: () => reply(200, { search_results: [] }) }) });
+  assert.equal(r.status, 404);
+  assert.equal(r.to(KIMI).length, 0);
+});
+
+const DRAFT_ID = '11111111-2222-4333-8444-555555555555';
+const BOX_ID = '66666666-7777-4888-8999-000000000000';
+const forGmail = (over = {}) => ({
+  id: DRAFT_ID, status: 'draft', subject: 'Mains renewal funding', body: 'Hey Brett and Mitch,\n\nRiverbend Water secured funding.\n\nWorth a short chat?',
+  recipients: [{ name: 'Brett', email: 'Brett@Riverbend.example' }, { name: 'Mitch', email: 'mitch@riverbend.example' }], domain: 'riverbend.example',
+  sender_name: 'Ana Example', mailbox: BOX_ID, active: true, email: 'drafts@assetstackai.com', refresh_token: 'rt-box', client: 'default', compose: true, blocks: [], ...over,
+});
+const draftRoutes2 = (d, over = {}) => ({
+  [`${RPC}/outreach_access`]: () => reply(200, { view: true, edit: true, admin: false }),
+  [`${RPC}/outreach_draft_for_gmail`]: () => reply(200, d),
+  [`${RPC}/outreach_draft_saved`]: () => reply(200, true),
+  [DRAFTS]: () => reply(200, { id: 'r-draft-1', message: { id: 'm-1' } }),
+  ...over,
+});
+
+await check('outreach-draft: saved as a DRAFT in the mailbox’s Gmail (From the sender’s name, both recipients, text and HTML), never sent; then marked saved', async () => {
+  const r = await run('outreach-draft', { body: { draft: DRAFT_ID }, routes: draftRoutes2(forGmail()) });
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual(r.data, { ok: true, id: 'r-draft-1', marked: true, email: 'drafts@assetstackai.com' });
+  assert.equal(r.to(GMAIL).length, 0, 'never sends');
+  const [tok] = r.to(TOKEN_URL);
+  assert.equal(tok.form.get('refresh_token'), 'rt-box');
+  const [made] = r.to(DRAFTS);
+  const m = parseMime(Buffer.from(made.json().message.raw, 'base64url').toString('utf8'));
+  assert.equal(m.headers.from, '"Ana Example" <drafts@assetstackai.com>');
+  assert.equal(m.headers.to, 'brett@riverbend.example, mitch@riverbend.example');
+  assert.equal(m.headers.subject, 'Mains renewal funding');
+  assert.match(m.parts[0].headers['content-type'], /multipart\/alternative/);
+  assert.deepEqual(r.to(`${RPC}/outreach_draft_saved`).map((c) => c.json()), [{ p_draft: DRAFT_ID, p_gmail: 'r-draft-1', p_mailbox: BOX_ID }]);
+});
+
+await check('outreach-draft: refused before Gmail when blocked, already saved, breaking the refusals, too many recipients, or the mailbox can’t take drafts', async () => {
+  const cases = [
+    [forGmail({ blocks: [{ code: 'warm', detail: '2026-10-05' }] }), 409, /warm/],
+    [forGmail({ status: 'saved' }), 409, /already in Gmail/],
+    [forGmail({ body: 'Hey Pat,\n\nWe do this — and that.' }), 400, /dash/],
+    [forGmail({ subject: 'Hi [name]' }), 400, /brackets/],
+    [forGmail({ body: 'Hey PLACEHOLDER,' }), 400, /placeholder/],
+    [forGmail({ recipients: [{ email: 'a@x.example' }, { email: 'b@x.example' }, { email: 'c@x.example' }] }), 400, /one or two/],
+    [forGmail({ compose: false }), 409, /allow drafts/],
+    [forGmail({ refresh_token: '' }), 409, /Connect Gmail/],
+    [forGmail({ active: false }), 409, /turned off/],
+  ];
+  for (const [d, status, re] of cases) {
+    const r = await run('outreach-draft', { body: { draft: DRAFT_ID }, routes: draftRoutes2(d) });
+    assert.equal(r.status, status, `${JSON.stringify(d).slice(0, 80)} ${r.text}`);
+    assert.match(r.data.error, re);
+    assert.equal(r.to(DRAFTS).length, 0);
+  }
+  const bad = await run('outreach-draft', { body: { draft: 'nope' }, routes: draftRoutes2(forGmail()) });
+  assert.equal(bad.status, 400);
+  const view = await run('outreach-draft', { body: { draft: DRAFT_ID }, routes: draftRoutes2(forGmail(), { [`${RPC}/outreach_access`]: () => reply(200, { view: true, edit: false }) }) });
+  assert.equal(view.status, 403);
+  assert.equal(view.to(`${RPC}/outreach_draft_for_gmail`).length, 0);
 });
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed');
