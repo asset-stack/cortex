@@ -58,6 +58,7 @@ const migration27 = await readFile(new URL('supabase/migrations/0027_proposal_do
 const migration28 = await readFile(new URL('supabase/migrations/0028_proposal_tracking.sql', root), 'utf8');
 const migration29 = await readFile(new URL('supabase/migrations/0029_outreach_drafts.sql', root), 'utf8');
 const migration30 = await readFile(new URL('supabase/migrations/0030_outreach_engine.sql', root), 'utf8');
+const migration31 = await readFile(new URL('supabase/migrations/0031_outreach_engine_on.sql', root), 'utf8');
 const setupAdmins = await readFile(new URL('supabase/setup-admins.sql', root), 'utf8');
 
 // The parts of a Supabase project the migration relies on. auth.uid() / auth.jwt() read the same
@@ -7454,6 +7455,20 @@ async function phase30(ctx) {
   check('144. 0030: the daily run — the SuperAdmin\'s settings, the function\'s numbers, one run at a time, a new day starts again, the target stops it, blocked organisations get no draft, the 5-minute tick',
     first.error === null && second.error === null && !splitErrors.length && first.done === 'Cortex 0030 applied' && stable(res) === stable(want),
     { res, splitErrors, second });
+
+  // 145. 0031 turns the daily run on by itself: 200 a day, two a company, every day; re-runnable; new installs start on.
+  const run31 = async () => db.exec(migration31).then((r) => ({ error: null, done: r.at(-1)?.rows?.[0]?.done ?? null }),
+    async (e) => { await db.exec('rollback').catch(() => {}); return { error: e.message, done: null }; });
+  const a31 = await run31();
+  const b31 = await run31();
+  const on = await one('select active, daily_target, per_org, weekdays_only from outreach_engine where id = 1');
+  const defs = await rows("select column_name, column_default from information_schema.columns where table_name = 'outreach_engine' and column_name in ('active','weekdays_only') order by column_name");
+  check('145. 0031: the daily run is on — 200 a day, two a company, every day, re-runnable, on by default',
+    a31.error === null && b31.error === null && a31.done === 'Cortex 0031 applied'
+      && on.active === true && on.daily_target === 200 && on.per_org === 2 && on.weekdays_only === false
+      && defs.map((d) => d.column_default).join(',') === 'true,false',
+    { a31, b31, on, defs });
+  await db.query('update outreach_engine set active = false where id = 1');
   return ctx;
 }
 

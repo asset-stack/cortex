@@ -1971,3 +1971,12 @@ name), `autoMap` gives it back to the name.
   left out from then on (`cursor`).
 - **Numbers**: the day, drafts made, credits used, last run and error are the function's (`outreach_engine_finish()`), shown
   on Settings and First emails.
+
+## 68. Daily drafts on by itself (0031)
+
+- 0031 sets the run on with no switch to press: 200 drafts a day, two people per organisation, every day (not weekdays
+  only), and makes `active` / `weekdays_only` default to on / every day. The Daily drafts section still lets the SuperAdmin
+  change or stop it. The run still needs the function's `APOLLO_API_KEY` and `KIMI_API_KEY` and the drafts mailbox connected
+  with Gmail compose; until then it stops and says why (`last_error`).
+- It ends by refreshing PostgREST's table list (`notify pgrst, 'reload schema'`): tables made in the SQL editor can be
+  missing from it, and the app then hides what needs them.

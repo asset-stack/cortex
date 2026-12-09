@@ -163,6 +163,10 @@ Settings → Outreach → **Daily drafts** (the SuperAdmin): markets, industry k
 Each organisation costs about 2 to 4 Apollo credits (two reveals) and a few Kimi calls; 200 a day is roughly 400 to 800
 credits. Check with `select to_regclass('public.outreach_engine');` (named) or the `done` row.
 
+**Daily drafts on by itself** (§68, after 0030): run `0031_outreach_engine_on.sql`. It turns the run on (200 a day, two a
+company, every day) with no switch to press and refreshes the API's table list (`notify pgrst, 'reload schema'`). Check with
+`select active, daily_target from public.outreach_engine;` (`true | 200`) or the `done` row.
+
 Once 0018 has run, the SuperAdmin's Cortex links every existing deal to its company and outreach contact by
 itself. `0019_crm_backfill.sql` is optional: it does the same in SQL and adds the trigger that gives Closed won on a
 prospect its contract to-do (`docs/PHASE2.md` §31). Check it with
