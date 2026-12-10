@@ -167,6 +167,12 @@ credits. Check with `select to_regclass('public.outreach_engine');` (named) or t
 company, every day) with no switch to press and refreshes the API's table list (`notify pgrst, 'reload schema'`). Check with
 `select active, daily_target from public.outreach_engine;` (`true | 200`) or the `done` row.
 
+**Daily drafts off, sent email tracked** (§69, after 0030): run `0032_outreach_engine_off.sql` (after 0031 if that has run).
+It turns the run off and removes its 5-minute job. Then redeploy the google function: the 10-minute schedule (0022) now
+also reads each connected mailbox's sent mail (Settings → Outreach, Gmail connected), so Outreach counts what is sent
+without Cortex open. Check with `select active from public.outreach_engine;` (`false`) and
+`select count(*) from cron.job where jobname = 'cortex-outreach';` (`0`), or the `done` row.
+
 Once 0018 has run, the SuperAdmin's Cortex links every existing deal to its company and outreach contact by
 itself. `0019_crm_backfill.sql` is optional: it does the same in SQL and adds the trigger that gives Closed won on a
 prospect its contract to-do (`docs/PHASE2.md` §31). Check it with

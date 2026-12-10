@@ -59,6 +59,7 @@ const migration28 = await readFile(new URL('supabase/migrations/0028_proposal_tr
 const migration29 = await readFile(new URL('supabase/migrations/0029_outreach_drafts.sql', root), 'utf8');
 const migration30 = await readFile(new URL('supabase/migrations/0030_outreach_engine.sql', root), 'utf8');
 const migration31 = await readFile(new URL('supabase/migrations/0031_outreach_engine_on.sql', root), 'utf8');
+const migration32 = await readFile(new URL('supabase/migrations/0032_outreach_engine_off.sql', root), 'utf8');
 const setupAdmins = await readFile(new URL('supabase/setup-admins.sql', root), 'utf8');
 
 // The parts of a Supabase project the migration relies on. auth.uid() / auth.jwt() read the same
@@ -7469,6 +7470,19 @@ async function phase30(ctx) {
       && defs.map((d) => d.column_default).join(',') === 'true,false',
     { a31, b31, on, defs });
   await db.query('update outreach_engine set active = false where id = 1');
+
+  // 146. 0032 turns the daily run off again (after 0031 turned it on); re-runnable; new installs start off.
+  await db.query('update outreach_engine set active = true where id = 1');
+  const run32 = async () => db.exec(migration32).then((r) => ({ error: null, done: r.at(-1)?.rows?.[0]?.done ?? null }),
+    async (e) => { await db.exec('rollback').catch(() => {}); return { error: e.message, done: null }; });
+  const a32 = await run32();
+  const b32 = await run32();
+  const off = await one('select active from outreach_engine where id = 1');
+  const def32 = await one("select column_default from information_schema.columns where table_name = 'outreach_engine' and column_name = 'active'");
+  check('146. 0032: the daily run is off, re-runnable, off by default',
+    a32.error === null && b32.error === null && a32.done === 'Cortex 0032 applied' && off.active === false
+      && def32.column_default === 'false',
+    { a32, b32, off, def32 });
   return ctx;
 }
 

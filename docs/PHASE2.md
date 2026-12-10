@@ -1980,3 +1980,16 @@ name), `autoMap` gives it back to the name.
   with Gmail compose; until then it stops and says why (`last_error`).
 - It ends by refreshing PostgREST's table list (`notify pgrst, 'reload schema'`): tables made in the SQL editor can be
   missing from it, and the app then hides what needs them.
+
+## 69. Daily drafts off; Cortex tracks what is sent (0032)
+
+- **Owner's ask** (2026-12-10): turn the email outreach program off and track outbound activity instead. Drafts are now made
+  outside Cortex (another Claude account puts them in the mailbox's Gmail drafts through the API); Cortex counts what is sent.
+- 0032 sets `outreach_engine.active` off, makes off the default and removes the `cortex-outreach` pg_cron job. The engine's
+  table, functions and the function's `outreach-engine` route stay (nothing dropped); with the job gone it never runs. The
+  Daily drafts section is shown only while the run is on, so it is hidden from 0032.
+- The schedule's `cron` route (§36) now also runs the Gmail sync of §16 each tick (`gmailSync`, the normal 10-minute claim,
+  at most `CRON_LIMITS.outbound` ms), so each connected mailbox's sent cold threads, replies, auto-replies and bounces are
+  counted without Cortex open. A draft counts once it is sent, by the same cold rule; drafts themselves are never read. A
+  failure there is logged and the inbox and digests still run. Needs the google function redeployed; nothing else to set.
+

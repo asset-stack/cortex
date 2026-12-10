@@ -3614,6 +3614,7 @@ const cronRoutes = (over = {}) => inboxRoutes({
   ]),
   [`${RPC}/digest_sender`]: () => reply(200, { uid: 'u-ana', name: 'Ana Example', email: 'ana@example.com' }),
   [`${RPC}/digest_mark`]: () => new Response(null, { status: 204 }),
+  [`${RPC}/outreach_gmail_claim`]: () => reply(200, []),
   [`${RPC}/google_token`]: () => reply(200, { email: 'ana@example.com', refresh_token: 'stored-refresh-token', scopes: `${g.SCOPES} ${g.INBOX_SCOPES}` }),
   ...over,
 });
@@ -3621,7 +3622,7 @@ const cronRoutes = (over = {}) => inboxRoutes({
 await check('cron: the schedule\'s token reads every connected inbox and sends the day\'s digests (none when empty), without a JWT', async () => {
   const r = await run('cron', { body: { token: TOKEN }, auth: '', env: AI_ENV, routes: cronRoutes() });
   assert.equal(r.status, 200, r.text);
-  assert.deepEqual(r.data, { ok: true, inbox: { people: 1, read: 3, suggested: 1, failed: 0 }, digests: { sent: 1, empty: 1, failed: 0 } });
+  assert.deepEqual(r.data, { ok: true, outbound: { synced: 0, failed: 0 }, inbox: { people: 1, read: 3, suggested: 1, failed: 0 }, digests: { sent: 1, empty: 1, failed: 0 } });
   assert.equal(r.to(ANTHROPIC).length, 1);
   const sent = r.to(GMAIL);
   assert.equal(sent.length, 1);
@@ -3643,6 +3644,14 @@ await check('cron: a wrong or missing token → 403 before anything is read; no 
   r = await run('cron', { body: { token: TOKEN }, auth: '', routes: cronRoutes({ [GMAIL]: () => reply(500, { error: { message: 'boom' } }) }) });
   assert.deepEqual(r.data.digests, { sent: 0, empty: 1, failed: 1 });
   assert.deepEqual(r.to(`${RPC}/digest_mark`).map((c) => c.json().p_user), ['u-bo']);
+});
+
+await check('cron: reads what the connected mailboxes sent each tick (the normal 10-minute claim); a failed read is counted and the rest still runs', async () => {
+  let r = await run('cron', { body: { token: TOKEN }, auth: '', env: AI_ENV, routes: cronRoutes() });
+  assert.deepEqual(r.to(`${RPC}/outreach_gmail_claim`).map((c) => c.json().p_gap), [600]);
+  r = await run('cron', { body: { token: TOKEN }, auth: '', env: AI_ENV, routes: cronRoutes({ [`${RPC}/outreach_gmail_claim`]: () => reply(500, { code: 'XX000', message: 'boom' }) }) });
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual([r.data.outbound.failed, r.data.inbox.people, r.data.digests.sent], [1, 1, 1]);
 });
 
 await check('digestEmail: nothing → null; lists capped at 15; first name; link to Cortex', async () => {

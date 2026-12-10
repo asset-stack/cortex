@@ -147,7 +147,7 @@ function SameOrganisation() {
   );
 }
 
-// The daily run (0030, §67): on/off, how many a day, and who Apollo looks for. The SuperAdmin's; its numbers are the run's.
+// The daily run (0030, §67; off from 0032, §69, and then not shown): on/off, how many a day, and who Apollo looks for. The SuperAdmin's; its numbers are the run's.
 const engineForm = (e) => ({
   active: Boolean(e.active), dailyTarget: String(e.dailyTarget ?? 200), weekdaysOnly: e.weekdaysOnly !== false, perOrg: String(e.perOrg || 2),
   locations: (e.locations || []).join('\n'), keywords: (e.keywords || []).join('\n'), titles: (e.titles || []).join('\n'), sizes: (e.sizes || []).join('\n'),
@@ -159,7 +159,7 @@ function DailyRun() {
   const [form, setForm] = useState(() => engineForm(engine || {}));
   const [saved, setSaved] = useState('');
   useEffect(() => { setForm(engineForm(engine || {})); }, [engine]);
-  if (missing.includes('outreach_engine') || !engine) return null;
+  if (missing.includes('outreach_engine') || !engine || !engine.active) return null;
   const set = (k) => (e) => { setSaved(''); setForm((f) => ({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value })); };
   const dirty = JSON.stringify(form) !== JSON.stringify(engineForm(engine));
   const save = () => setSaved(actions.saveEngine({ ...form }) ? 'Saved' : 'Couldn’t save');

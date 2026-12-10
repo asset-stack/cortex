@@ -3005,7 +3005,7 @@ async function engineRun(body, cfg, fetch, { now = Date.now, limits = {} } = {})
 
 // ── The schedule (docs/PHASE2.md §36, 0022) ───────────────────────────────────────────────────────────────────────
 
-export const CRON_LIMITS = { deadline: 50000, people: 20 };
+export const CRON_LIMITS = { deadline: 50000, people: 20, outbound: 20000 };
 export const CORTEX_URL = 'https://cortex.assetstackai.com';
 
 /** A person's digest → { subject, text }, or null when there is nothing in it. */
@@ -3035,7 +3035,16 @@ async function cronRun(body, cfg, fetch, { now = Date.now, limits = {} } = {}) {
   if (!/^[0-9a-f-]{36}$/i.test(token) || (await db('rpc/cron_check', { method: 'POST', body: { p_token: token } }, 'Could not check the schedule.')) !== true) {
     throw new HttpError(403, 'Not the schedule.');
   }
-  const result = { ok: true, inbox: { people: 0, read: 0, suggested: 0, failed: 0 }, digests: { sent: 0, empty: 0, failed: 0 } };
+  const result = { ok: true, outbound: { synced: 0, failed: 0 }, inbox: { people: 0, read: 0, suggested: 0, failed: 0 }, digests: { sent: 0, empty: 0, failed: 0 } };
+  // What the connected mailboxes sent (§16, §69): the same read as Outreach's Sync, every tick, so cold emails are counted
+  // without Cortex open. Drafts made outside Cortex count once they are sent. A failure here never stops the rest.
+  try {
+    const r = await gmailSync({}, cfg, fetch, { now, limits: { deadline: lim.outbound } });
+    result.outbound = { synced: r.synced, failed: r.failed };
+  } catch (e) {
+    result.outbound.failed++;
+    console.error('google/cron: outbound', e instanceof HttpError ? e.status : (e?.name || 'Error'));
+  }
   if (aiReady(cfg)) {
     const people = (await db('rpc/inbox_people', { method: 'POST', body: {} }, 'Could not list the inboxes.')) || [];
     if (people.length) {
