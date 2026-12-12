@@ -144,6 +144,8 @@ setup steps are in `DEPLOY.md`.
   find, enrich and verify only, never Apollo's sequences or sends), and saved up to `outreach_engine.daily_target` drafts a
   day into Gmail (off from 0032, §69: drafts are made outside Cortex and the schedule tracks what is sent); its numbers are the function's (`outreach_engine_finish()`); `assembleEmail()` must stay identical to
   `assembleBody()`.
+- **Outreach › Analysis (§70, no migration)**: `analyseOutreach()` (`src/lib/outreachAnalysis.js`) over the cold threads of
+  the period read through `outreach.threads()`; findings are worked out from the numbers (`MIN_SAMPLE`), never by a model.
 - **Outreach from Gmail (0010)**: admins connect each mailbox's Gmail in Settings → Outreach (connect purpose
   `mailbox`: `gmail.readonly` and, from 0029, `gmail.compose` for first-email drafts, `include_granted_scopes=false`, signed in as one of that mailbox's addresses). Only
   the `google` function's `outreach-gmail-sync` writes `outreach_threads` / `outreach_messages` (through

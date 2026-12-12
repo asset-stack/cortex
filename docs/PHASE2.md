@@ -1993,3 +1993,21 @@ name), `autoMap` gives it back to the name.
   counted without Cortex open. A draft counts once it is sent, by the same cold rule; drafts themselves are never read. A
   failure there is logged and the inbox and digests still run. Needs the google function redeployed; nothing else to set.
 
+## 70. Outreach › Analysis (no migration)
+
+- **Owner's ask** (2026-12-12): Cortex analyses the outreach campaigns. The emails are written and sent outside Cortex;
+  Cortex reads what each connected mailbox sent (§16, §69) and analyses it.
+- **Analysis** is a view on the Outreach page beside Emails. For the period (30, 90 or 180 days) it reads every cold
+  thread started in it through `outreach.threads()` (pages of 1000, at most 20,000; the same rows and rules as the Emails
+  list, Outreach view) and works out, in `src/lib/outreachAnalysis.js` (`analyseOutreach()`): prospects, replied, reply
+  rate (replies ÷ prospects, as on Emails), bounce rate, the median time from first email to reply, and who is due a
+  follow-up (one email, no answer, `FOLLOW_UP_DAYS` = 7). The same numbers by week sent (the campaigns), sector (from the
+  address's domain, `sectorOf()`), mailbox, emails per prospect, weekday and time sent (the viewer's time zone), subject
+  length and the sheet's tier.
+- **Findings** are worked out, never written by a model: a group with at least `MIN_SAMPLE` (15) prospects and 3 replies
+  replying at 1.5× the average or more (or one with twice the sample at half or less), strongest first, at most five;
+  bounces above 5%; follow-ups due; the share of replies in threads with a follow-up; the median reply time. Under 15
+  prospects it says there are too few to compare.
+- Headers only, as stored: nothing new is read from Gmail or kept. Sheet-only mailboxes (not counted from Gmail) are not
+  in it.
+

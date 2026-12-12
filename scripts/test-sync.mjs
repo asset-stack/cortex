@@ -5256,5 +5256,51 @@ await check('industries: a company’s Industry picks its profile; every profile
   assert.equal(h.cover.headline, 'One live record for every facility', 'a chosen industry wins');
 });
 
+// ── Outreach analysis (§70): src/lib/outreachAnalysis.js ──────
+const oa = await import('../src/lib/outreachAnalysis.js');
+
+await check('outreach analysis: sector from the domain; subject length; weekday and hour in a time zone; week start', () => {
+  assert.deepEqual(['a@dmacc.edu', 'b@mc3.edu', 'c@uni.ac.uk', 'd@washoeschools.net', 'e@mvusd.net', 'f@water.gov', 'g@council.nsw.gov.au',
+    'h@ci.austin.tx.us', 'i@port.org', 'j@acme.com', 'nope', ''].map(oa.sectorOf),
+  ['education', 'education', 'education', 'education', 'education', 'government', 'government', 'government', 'organisation', 'company', 'unknown', 'unknown']);
+  assert.deepEqual(['Hi', 'The new science building', 'Re: One two three four five six', ''].map(oa.subjectLength), ['1–3 words', '4–5 words', '6+ words', '']);
+  assert.deepEqual(oa.sentAt('2026-12-08T14:30:00Z', 'America/New_York'), { weekday: 'Tue', hour: 9 });
+  assert.deepEqual(oa.sentAt('2026-12-08T23:30:00Z', 'Australia/Sydney'), { weekday: 'Wed', hour: 10 });
+  assert.equal(oa.sentAt('', 'UTC'), null);
+  assert.deepEqual(['2026-12-10', '2026-12-07', '2026-12-13'].map(oa.weekOf), ['2026-12-07', '2026-12-07', '2026-12-07']);
+});
+
+await check('outreach analysis: totals, reply speed, follow-up share, who is due a follow-up, groups and findings', () => {
+  const t = (i, f = {}) => ({ id: `t${i}`, mailbox: 'mb1', prospectEmail: i % 2 ? `p${i}@college${i}.edu` : `p${i}@acme${i}.com`, subject: 'The new building',
+    firstAt: '2026-11-02T14:00:00Z', firstDay: '2026-11-02', sentCount: 1, replyAt: '', replyDay: '', autoAt: '', autoDay: '', bounceAt: '', bounceDay: '', tier: '', ...f });
+  const list = [];
+  for (let i = 0; i < 40; i++) list.push(t(i));
+  // Ten of the .edu ones replied (one a day after, the rest after a follow-up), two bounced, one auto-reply.
+  [1, 3, 5, 7, 9, 11, 13, 15, 17, 19].forEach((i, k) => Object.assign(list[i], { replyAt: '2026-11-03T14:00:00Z', replyDay: '2026-11-03', sentCount: k ? 2 : 1 }));
+  Object.assign(list[0], { bounceAt: '2026-11-02T15:00:00Z', bounceDay: '2026-11-02' });
+  Object.assign(list[2], { bounceAt: '2026-11-02T15:00:00Z', bounceDay: '2026-11-02' });
+  Object.assign(list[4], { autoAt: '2026-11-02T15:00:00Z', autoDay: '2026-11-02' });
+  list.push({ ...t(99), firstDay: '', firstAt: '' }); // no first day: left out
+  const a = oa.analyseOutreach(list, { mailboxes: [{ id: 'mb1', name: 'Josh' }], timeZone: 'UTC', today: '2026-12-01' });
+  assert.deepEqual([a.totals.started, a.totals.replied, a.totals.bounced, a.totals.auto, a.totals.waiting], [40, 10, 2, 1, 27]);
+  assert.equal(a.totals.replyRate, 0.25);
+  assert.equal(a.medianReplyHours, 24);
+  assert.equal(a.followUpShare, 0.9);
+  assert.equal(a.due, 27, 'one email, no answer, 7+ days');
+  assert.deepEqual(a.groups.sector.map((g) => [g.key, g.started, g.replied]), [['education', 20, 10], ['company', 20, 0]]);
+  assert.deepEqual(a.groups.mailbox.map((g) => g.label), ['Josh']);
+  assert.deepEqual(a.groups.emails.map((g) => [g.key, g.started]), [['1', 31], ['2', 9]]);
+  assert.deepEqual(a.groups.weekday.map((g) => g.key), ['Mon']);
+  assert.deepEqual(a.groups.hour.map((g) => g.label), ['12–15']);
+  assert.deepEqual(a.groups.week.map((g) => g.key), ['2026-11-02']);
+  assert.ok(a.findings[0].startsWith('By sector, Education replies at 50%, 2× the average of 25%'), a.findings[0]);
+  assert.ok(a.findings.some((f) => f.startsWith('5% of prospects bounced')) === false, 'exactly 5% is not above 5%');
+  assert.ok(a.findings.some((f) => f.startsWith('27 prospects have had one email')));
+  assert.ok(a.findings.some((f) => f === '90% of replies came in threads with a follow-up.'));
+  assert.ok(a.findings.some((f) => f === 'Half of replies arrive within 24 hours of the first email.'));
+  assert.deepEqual(oa.analyseOutreach(list.slice(0, 5), { timeZone: 'UTC' }).findings, ['Only 5 prospects emailed in this period: too few to compare yet.']);
+  assert.deepEqual(oa.analyseOutreach([], {}).findings, []);
+});
+
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed');
 process.exit(failures ? 1 : 0);
